@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.6.0'
+$script:AppVersion = '2.7.0'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -1324,7 +1324,7 @@ function Scan-Drivers {
                 $latest = $cat.items.$k
                 if ($latest) { $lv = [string]$latest.version; $ld = [string]$latest.date; $url = [string]$latest.url }
             }
-            $script:DrvResult[$k] = @{ Url = $url; Latest = $lv; Pending = $false }
+            $script:DrvResult[$k] = @{ Url = $url; Latest = $lv; Pending = $false; Installed = $iv }
             $shownInst = 'non détectée'
             if ($iv) { $shownInst = $iv }
             $versions = 'Installée : ' + $shownInst
@@ -1571,9 +1571,14 @@ $pgClean.Controls.Add($btnCleanScan)
 $btnCleanGo = New-FlatButton 'Nettoyer la sélection' 240 38 $true
 $btnCleanGo.Location = New-Object System.Drawing.Point(184, 100)
 $pgClean.Controls.Add($btnCleanGo)
-$btnCleanDl = New-FlatButton 'Voir mes téléchargements' 240 38 $false
+$btnCleanDl = New-FlatButton 'Trier mes téléchargements' 250 38 $false
 $btnCleanDl.Location = New-Object System.Drawing.Point(434, 100)
-$btnCleanDl.Add_Click({ try { Start-Process explorer.exe (Join-Path $env:USERPROFILE 'Downloads') } catch {} })
+$btnCleanDl.Add_Click({
+    Show-Page 'folders'
+    $script:BrowseLoaded = $true
+    Load-Folder (Join-Path $env:USERPROFILE 'Downloads')
+    Select-Recommended
+})
 $pgClean.Controls.Add($btnCleanDl)
 
 $script:CleanList = New-Object System.Windows.Forms.ListView
@@ -1627,7 +1632,7 @@ function Scan-Clean {
         if ($sum -ge 5GB) { $adv = 'Ça vaut vraiment le coup, lance le nettoyage.' }
         elseif ($sum -ge 1GB) { $adv = 'Ça vaut le coup, lance le nettoyage.' }
         elseif ($sum -ge 200MB) { $adv = 'Un petit nettoyage suffit, sans urgence.' }
-        $script:CleanMsg.Text = ('Tu peux récupérer environ ' + (Format-Size $sum) + ' avec la sélection actuelle. Mon conseil : ' + $adv + ' Refais-le une fois par mois. Pour les vieux téléchargements, jette d''abord un œil au dossier avant de les cocher.')
+        $script:CleanMsg.Text = ('Tu peux récupérer environ ' + (Format-Size $sum) + ' avec la sélection actuelle. Mon conseil : ' + $adv + ' Refais-le une fois par mois. Pour tes téléchargements, clique sur « Trier mes téléchargements » : je te dis fichier par fichier ce que tu peux supprimer.')
     } finally { $script:Form.Cursor = [System.Windows.Forms.Cursors]::Default }
 }
 
@@ -1900,6 +1905,52 @@ function Test-BrowseProtected([string]$path) {
     return $false
 }
 
+function Get-FileAdvice($c, [bool]$isDir, [string]$folder, $nameSet) {
+    $r = @{ Level = 0; Text = '' }
+    try {
+        if (Test-BrowseProtected $c.FullName) { $r.Text = 'Important : ne pas toucher'; return $r }
+        $age = ((Get-Date) - $c.LastWriteTime).TotalDays
+        $inDl = ($folder -match '\\(Downloads|Téléchargements)(\\|$)')
+        $name = [string]$c.Name
+        if ($isDir) {
+            $has = Get-ChildItem -LiteralPath $c.FullName -Force -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $has) { $r.Level = 1; $r.Text = 'Dossier vide : tu peux le supprimer'; return $r }
+            if ($inDl -and $age -ge 90) { $r.Level = 2; $r.Text = 'Ancien dossier téléchargé : à vérifier'; return $r }
+            return $r
+        }
+        $ext = ([string]$c.Extension).ToLower()
+        if ($ext -in @('.tmp', '.crdownload', '.part', '.partial', '.download') -or $name.StartsWith('~$')) {
+            $r.Level = 1; $r.Text = 'Fichier temporaire ou téléchargement incomplet'; return $r
+        }
+        if ($name -match '^(.*)\s\((\d+)\)(\.[^.]*)?$') {
+            $orig = ($Matches[1] + $Matches[3]).ToLower()
+            if ($nameSet.ContainsKey($orig)) {
+                if ($c.LastWriteTime -le $nameSet[$orig]) { $r.Level = 1; $r.Text = 'Doublon plus ancien que l''original : tu peux le supprimer' }
+                else { $r.Level = 2; $r.Text = 'Doublon plus récent que l''original : garde celui-ci, supprime plutôt l''original' }
+                return $r
+            }
+        }
+        if ($ext -eq '.exe' -and $name -match '^(\d{3}\.\d{2})-.*desktop') {
+            $inst = ''; if ($script:DrvResult.ContainsKey('gpu')) { $inst = [string]$script:DrvResult['gpu'].Installed }
+            if ($inst -and ([double]$Matches[1] -le [double]$inst)) { $r.Level = 1; $r.Text = 'Pilote NVIDIA déjà installé (' + $inst + ') : l''installeur ne sert plus'; return $r }
+            if ($inst) { $r.Level = 2; $r.Text = 'Pilote NVIDIA plus récent que le tien : garde-le pour l''installer'; return $r }
+        }
+        if ($ext -eq '.exe' -and $name -match '^amd_chipset_software_(\d+(\.\d+){2,3})') {
+            $inst = ''; if ($script:DrvResult.ContainsKey('chipset')) { $inst = [string]$script:DrvResult['chipset'].Installed }
+            if ($inst) {
+                if ([version]$Matches[1] -le [version]$inst) { $r.Level = 1; $r.Text = 'Pilote chipset AMD déjà installé (' + $inst + ') : l''installeur ne sert plus'; return $r }
+                $r.Level = 2; $r.Text = 'Pilote chipset plus récent que le tien : garde-le pour l''installer'; return $r
+            }
+        }
+        if ($inDl -and $ext -in @('.exe', '.msi', '.msix', '.iso') -and $age -ge 7) {
+            $r.Level = 2; $r.Text = 'Installeur : si le programme est installé, tu peux le supprimer'; return $r
+        }
+        if ($c.Length -ge 500MB -and $age -ge 60) { $r.Level = 2; $r.Text = 'Gros fichier ancien (' + (Format-Size $c.Length) + ') : à vérifier'; return $r }
+        if ($inDl -and $age -ge 90) { $r.Level = 2; $r.Text = 'Ancien téléchargement (plus de 90 jours)'; return $r }
+    } catch {}
+    return $r
+}
+
 $pgBr = New-Page 'folders'
 New-Heading $pgBr 'Dossiers' 'Entre dans tes dossiers, regarde ce qu''il y a dedans et fais ton tri.'
 
@@ -1916,9 +1967,10 @@ $btnBrDoc  = New-BrButton 'Documents' 120 398 96
 $btnBrDl   = New-BrButton 'Téléchargements' 170 526 96
 $btnBrImg  = New-BrButton 'Images' 100 704 96
 $btnBrVid  = New-BrButton 'Vidéos' 100 812 96
-$btnBrSize = New-BrButton 'Calculer la taille des dossiers' 270 34 138 $true
-$btnBrDel  = New-BrButton 'Mettre à la Corbeille' 220 312 138
-$btnBrOpen = New-BrButton 'Ouvrir dans l''Explorateur' 250 540 138
+$btnBrSize = New-BrButton 'Calculer les tailles' 190 34 138
+$btnBrAdv  = New-BrButton 'Sélectionner mes conseils' 250 232 138 $true
+$btnBrDel  = New-BrButton 'Mettre à la Corbeille' 200 490 138
+$btnBrOpen = New-BrButton 'Ouvrir dans Windows' 190 698 138
 
 $script:BrowsePathLbl = New-Object System.Windows.Forms.Label
 $script:BrowsePathLbl.ForeColor = $script:C.Accent2
@@ -1937,10 +1989,10 @@ $script:BrowseList.BorderStyle = 'None'
 $script:BrowseList.BackColor = $script:C.Card
 $script:BrowseList.ForeColor = $script:C.Text
 $script:BrowseList.Font = New-Object System.Drawing.Font('Segoe UI', 10.5)
-[void]$script:BrowseList.Columns.Add('Nom', 430)
-[void]$script:BrowseList.Columns.Add('Taille', 110)
-[void]$script:BrowseList.Columns.Add('Modifié le', 150)
-[void]$script:BrowseList.Columns.Add('Type', 130)
+[void]$script:BrowseList.Columns.Add('Nom', 320)
+[void]$script:BrowseList.Columns.Add('Taille', 90)
+[void]$script:BrowseList.Columns.Add('Modifié le', 130)
+[void]$script:BrowseList.Columns.Add('Mon conseil', 340)
 $script:BrowseList.Location = New-Object System.Drawing.Point(34, 210)
 $script:BrowseList.Size = New-Object System.Drawing.Size(900, 330)
 $script:BrowseList.Anchor = 'Top, Left'
@@ -1960,6 +2012,7 @@ function Show-Folder {
     switch ($script:BrowseSort) {
         'Size' { $e = @($e | Sort-Object @{ Expression = { $_.Size }; Descending = $script:BrowseDesc }, Name) }
         'Date' { $e = @($e | Sort-Object @{ Expression = { if ($_.Date) { $_.Date } else { [datetime]::MinValue } }; Descending = $script:BrowseDesc }) }
+        'Advice' { $e = @($e | Sort-Object @{ Expression = { $_.Level }; Descending = $true }, Name) }
         default { $e = @($e | Sort-Object @{ Expression = { -not $_.IsDir } }, @{ Expression = { $_.Name }; Descending = $script:BrowseDesc }) }
     }
     $script:BrowseList.BeginUpdate()
@@ -1970,16 +2023,24 @@ function Show-Folder {
         $dt = ''; if ($x.Date) { $dt = $x.Date.ToString('dd/MM/yyyy HH:mm') }
         [void]$li.SubItems.Add($sz)
         [void]$li.SubItems.Add($dt)
-        [void]$li.SubItems.Add($x.Type)
+        [void]$li.SubItems.Add($x.Advice)
         $li.Tag = $x.Path
-        if ($x.IsDir) { $li.ForeColor = $script:C.Accent2 }
+        if ($x.Level -eq 1) { $li.ForeColor = $script:C.Warn }
+        elseif ($x.Level -eq 2) { $li.ForeColor = (Rgb 200 170 120) }
+        elseif ($x.IsDir) { $li.ForeColor = $script:C.Accent2 }
         [void]$script:BrowseList.Items.Add($li)
     }
     $script:BrowseList.EndUpdate()
     $where = 'Ce PC'; if ($script:BrowsePath) { $where = $script:BrowsePath }
     $script:BrowsePathLbl.Text = $where
     $nd = @($e | Where-Object { $_.IsDir }).Count
-    $script:BrowseMsg.Text = ("$nd dossier(s), " + ($e.Count - $nd) + ' fichier(s). Double-clique pour entrer. Les tailles de dossiers se calculent avec le bouton bleu.')
+    $rec = @($e | Where-Object { $_.Level -eq 1 })
+    $recSize = [double]0
+    foreach ($q in $rec) { if ($q.Size -gt 0) { $recSize += $q.Size } }
+    $txt = ("$nd dossier(s), " + ($e.Count - $nd) + ' fichier(s). ')
+    if ($rec.Count -gt 0) { $txt += ('Mon conseil : ' + $rec.Count + ' élément(s) à supprimer (' + (Format-Size $recSize) + '), en orange. Clique sur « Sélectionner mes conseils ». ') }
+    else { $txt += 'Je ne vois rien d''évident à supprimer ici. ' }
+    $script:BrowseMsg.Text = $txt
 }
 
 function Load-Folder([string]$path) {
@@ -1987,14 +2048,18 @@ function Load-Folder([string]$path) {
     try {
         if (-not $path) {
             foreach ($d in (Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction Stop)) {
-                $ents += [pscustomobject]@{ Name = ($d.DeviceID + '\'); Path = ($d.DeviceID + '\'); IsDir = $true; Size = [double]($d.Size - $d.FreeSpace); Date = $null; Type = 'Disque' }
+                $ents += [pscustomobject]@{ Name = ($d.DeviceID + '\'); Path = ($d.DeviceID + '\'); IsDir = $true; Size = [double]($d.Size - $d.FreeSpace); Date = $null; Type = 'Disque'; Level = 0; Advice = '' }
             }
         } else {
-            foreach ($c in (Get-ChildItem -LiteralPath $path -Force -ErrorAction Stop)) {
+            $items = @(Get-ChildItem -LiteralPath $path -Force -ErrorAction Stop)
+            $nameSet = @{}
+            foreach ($c in $items) { $nameSet[([string]$c.Name).ToLower()] = $c.LastWriteTime }
+            foreach ($c in $items) {
                 $isDir = [bool]$c.PSIsContainer
                 $sz = [double]-1; $ty = 'Dossier'
                 if (-not $isDir) { $sz = [double]$c.Length; $ty = (($c.Extension.TrimStart('.').ToUpper() + ' fichier').Trim()) }
-                $ents += [pscustomobject]@{ Name = $c.Name; Path = $c.FullName; IsDir = $isDir; Size = $sz; Date = $c.LastWriteTime; Type = $ty }
+                $adv = Get-FileAdvice $c $isDir $path $nameSet
+                $ents += [pscustomobject]@{ Name = $c.Name; Path = $c.FullName; IsDir = $isDir; Size = $sz; Date = $c.LastWriteTime; Type = $ty; Level = [int]$adv.Level; Advice = [string]$adv.Text }
             }
         }
     } catch {
@@ -2032,7 +2097,7 @@ $script:BrowseList.Add_DoubleClick({
 $script:BrowseList.Add_ColumnClick({
     param($s, $e)
     $key = 'Name'
-    if ($e.Column -eq 1) { $key = 'Size' } elseif ($e.Column -eq 2) { $key = 'Date' }
+    if ($e.Column -eq 1) { $key = 'Size' } elseif ($e.Column -eq 2) { $key = 'Date' } elseif ($e.Column -eq 3) { $key = 'Advice' }
     if ($script:BrowseSort -eq $key) { $script:BrowseDesc = -not $script:BrowseDesc }
     else { $script:BrowseSort = $key; $script:BrowseDesc = ($key -ne 'Name') }
     Show-Folder
@@ -2070,6 +2135,21 @@ $btnBrSize.Add_Click({
         $script:BrowseMsg.Text = 'Tailles calculées, triées du plus gros au plus petit. ' + $script:BrowseMsg.Text
     } finally { $script:Form.Cursor = [System.Windows.Forms.Cursors]::Default }
 })
+
+function Select-Recommended {
+    $map = @{}
+    foreach ($x in $script:BrowseEntries) { $map[$x.Path] = $x }
+    $script:BrowseList.SelectedItems.Clear()
+    $n = 0; $tot = [double]0
+    foreach ($li in $script:BrowseList.Items) {
+        $x = $map[[string]$li.Tag]
+        if ($x -and $x.Level -eq 1) { $li.Selected = $true; $n++; if ($x.Size -gt 0) { $tot += $x.Size } }
+    }
+    try { $script:BrowseList.Focus() } catch {}
+    if ($n -eq 0) { $script:BrowseMsg.Text = 'Je n''ai rien à te conseiller de supprimer dans ce dossier.' }
+    else { $script:BrowseMsg.Text = "$n élément(s) sélectionné(s) (" + (Format-Size $tot) + '). Vérifie la liste : décoche avec Ctrl + clic ce que tu veux garder, puis clique sur « Mettre à la Corbeille ».' }
+}
+$btnBrAdv.Add_Click({ Select-Recommended })
 
 $btnBrDel.Add_Click({
     $paths = @($script:BrowseList.SelectedItems | ForEach-Object { [string]$_.Tag })

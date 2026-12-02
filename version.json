@@ -1,1 +1,1 @@
-{"version": "2.6.0", "file": "PCUpdateHub.ps1", "sha256": "CD22D949A0E77582FB65D1A19AE8ECE8561E51D517F5C020073F4C24D47D3594", "notes": "Nouvelle page Dossiers : naviguer dans les dossiers, trier par taille/date, mettre a la Corbeille."}
+{"version": "2.7.0", "file": "PCUpdateHub.ps1", "sha256": "A86E0B1D974922F3A17C07103F6D8D996E706290D18660ADF6512CAC86D112A6", "notes": "Dossiers + Nettoyage relies : conseils fichier par fichier, selection automatique de ce qui peut etre supprime."}
