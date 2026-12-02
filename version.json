@@ -1,1 +1,1 @@
-{"version": "2.5.0", "file": "PCUpdateHub.ps1", "sha256": "0AEB850A6E5B899D33470E16B7CB03C7DBB5B48B735DFACD1466A27A09A007F4", "notes": "Nouvelle page Programmes : voir ce qui sert ou dort, et desinstaller proprement."}
+{"version": "2.5.1", "file": "PCUpdateHub.ps1", "sha256": "32C00F26E56282B60199356AF2B0E981DCF351C5FC337B70C9D235E6C55D4C6D", "notes": "Conseils par programme et apres nettoyage, bouton Au demarrage."}

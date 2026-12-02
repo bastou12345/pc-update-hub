@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.5.0'
+$script:AppVersion = '2.5.1'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -1623,7 +1623,11 @@ function Scan-Clean {
             if ($li.Checked) { $sum += $b }
             $script:CleanList.Refresh()
         }
-        $script:CleanMsg.Text = ('Tu peux récupérer environ ' + (Format-Size $sum) + ' avec la sélection actuelle.')
+        $adv = 'Ton PC est déjà propre, rien d''urgent.'
+        if ($sum -ge 5GB) { $adv = 'Ça vaut vraiment le coup, lance le nettoyage.' }
+        elseif ($sum -ge 1GB) { $adv = 'Ça vaut le coup, lance le nettoyage.' }
+        elseif ($sum -ge 200MB) { $adv = 'Un petit nettoyage suffit, sans urgence.' }
+        $script:CleanMsg.Text = ('Tu peux récupérer environ ' + (Format-Size $sum) + ' avec la sélection actuelle. Mon conseil : ' + $adv + ' Refais-le une fois par mois. Pour les vieux téléchargements, jette d''abord un œil au dossier avant de les cocher.')
     } finally { $script:Form.Cursor = [System.Windows.Forms.Cursors]::Default }
 }
 
@@ -1769,6 +1773,22 @@ $script:AppMsg.Size = New-Object System.Drawing.Size(900, 60)
 $script:AppMsg.Anchor = 'Top, Left'
 $pgApps.Controls.Add($script:AppMsg)
 
+function Get-AppAdvice($a) {
+    $big = ($a.Size -ge 500MB)
+    $sz = ''; if ($a.Size -gt 0) { $sz = ' (' + (Format-Size $a.Size) + ')' }
+    $t = ''
+    if ($a.Protected) { return 'Mon conseil : ne touche pas à celui-ci, il sert à Windows, à tes pilotes ou à cette appli.' }
+    switch ($a.Order) {
+        4 { $t = 'Mon conseil : tu t''en sers en ce moment, garde-le.' }
+        3 { $t = 'Mon conseil : tu l''utilises régulièrement, garde-le.' }
+        1 { $t = 'Mon conseil : tu t''en sers rarement. Garde-le si tu y tiens, sinon tu peux le désinstaller.' }
+        0 { if ($big) { $t = 'Mon conseil : il dort depuis plus de 6 mois et il est lourd' + $sz + '. Bon candidat à désinstaller, tu pourras toujours le réinstaller.' } else { $t = 'Mon conseil : il dort depuis plus de 6 mois. Si tu ne le reconnais plus ou ne t''en sers plus, désinstalle-le.' } }
+        default { $t = 'Mon conseil : je ne sais pas à quelle fréquence tu t''en sers. Ouvre son dossier ou décide selon ton usage.' }
+    }
+    if ($a.Start -and $a.Order -in @(0, 1, 2)) { $t += ' Il se lance au démarrage de Windows : s''il ne te sert pas souvent, ça ralentit le démarrage.' }
+    return $t
+}
+
 function Scan-Apps {
     $script:Form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
     try {
@@ -1790,7 +1810,13 @@ function Scan-Apps {
         }
         $script:AppList.EndUpdate()
         $dorm = @($script:AppRows | Where-Object { $_.Order -eq 0 -and -not $_.Protected }).Count
-        $script:AppMsg.Text = ("$($script:AppRows.Count) programmes trouvés. $dorm dorment depuis plus de 6 mois (en orange). Sélectionne-en un pour le désinstaller ou ouvrir son dossier.")
+        $dormSize = [double]0
+        foreach ($r in $script:AppRows) { if ($r.Order -eq 0 -and -not $r.Protected) { $dormSize += $r.Size } }
+        $startN = @($script:AppRows | Where-Object { $_.Start }).Count
+        $txt = "$($script:AppRows.Count) programmes trouvés. "
+        if ($dorm -gt 0) { $txt += "Mon conseil : $dorm dorment depuis plus de 6 mois (en orange, " + (Format-Size $dormSize) + " à récupérer). Regarde-les en premier. " } else { $txt += 'Aucun programme ne dort depuis longtemps, ton PC est bien tenu. ' }
+        if ($startN -gt 8) { $txt += "$startN programmes démarrent avec Windows : c'est beaucoup, vérifie ceux dont tu n'as pas besoin (bouton « Au démarrage »). " }
+        $script:AppMsg.Text = $txt + 'Clique sur un programme pour lire mon conseil.'
     } finally { $script:Form.Cursor = [System.Windows.Forms.Cursors]::Default }
 }
 
@@ -1801,6 +1827,14 @@ function Get-SelectedApp {
 }
 
 $btnAppsScan.Add_Click({ Scan-Apps })
+$btnAppsStart = New-FlatButton 'Au démarrage' 170 38 $false
+$btnAppsStart.Location = New-Object System.Drawing.Point(684, 100)
+$btnAppsStart.Add_Click({ try { Start-Process 'ms-settings:startupapps' } catch {} })
+$pgApps.Controls.Add($btnAppsStart)
+$script:AppList.Add_SelectedIndexChanged({
+    $a = Get-SelectedApp
+    if ($a) { $script:AppMsg.Text = $a.Name + ' - ' + (Get-AppAdvice $a) }
+})
 $btnAppsDir.Add_Click({
     $a = Get-SelectedApp
     if (-not $a) { $script:AppMsg.Text = 'Sélectionne d''abord un programme.'; return }
