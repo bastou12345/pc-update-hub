@@ -4,7 +4,7 @@
 #  a jour tout seul depuis GitHub.
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
-$script:AppVersion = '2.0.1'
+$script:AppVersion = '2.1.0'
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
 
@@ -113,7 +113,7 @@ function New-Card([int]$w, [int]$h, [string]$title, [string]$value, [single]$val
     $p.Size = New-Object System.Drawing.Size($w, $h)
     $p.Margin = New-Object System.Windows.Forms.Padding(0, 0, 16, 16)
     $p.BackColor = $script:C.Bg
-    $p.Tag = @{ Title = $title; Value = $value; Sub = ''; Size = $valueSize; Reserve = 0 }
+    $p.Tag = @{ Title = $title; Value = $value; Sub = ''; Size = $valueSize; Reserve = 0; Color = $null }
     $p.Add_Paint({
         param($s, $e)
         $g = $e.Graphics
@@ -129,7 +129,9 @@ function New-Card([int]$w, [int]$h, [string]$title, [string]$value, [single]$val
         $fVal = New-Object System.Drawing.Font('Segoe UI Semibold', [single]$t.Size)
         $fSub = New-Object System.Drawing.Font('Segoe UI', 9)
         $bMuted = New-Object System.Drawing.SolidBrush $script:C.Muted
-        $bText = New-Object System.Drawing.SolidBrush $script:C.Text
+        $vc = $script:C.Text
+        if ($t.Color) { $vc = $t.Color }
+        $bText = New-Object System.Drawing.SolidBrush $vc
         $g.DrawString([string]$t.Title.ToUpper(), $fTitle, $bMuted, 18, 14)
         $rect = New-Object System.Drawing.RectangleF(18, 38, ($s.Width - 36), ($s.Height - 46 - $t.Reserve))
         $g.DrawString([string]$t.Value, $fVal, $bText, $rect)
@@ -141,9 +143,10 @@ function New-Card([int]$w, [int]$h, [string]$title, [string]$value, [single]$val
     return $p
 }
 
-function Set-CardValue($card, [string]$value, [string]$sub = '') {
+function Set-CardValue($card, [string]$value, [string]$sub = '', $color = $null) {
     $card.Tag.Value = $value
     $card.Tag.Sub = $sub
+    $card.Tag.Color = $color
     $card.Invalidate()
 }
 
@@ -957,13 +960,6 @@ function Update-Dashboard {
     Set-CardValue $script:TileDisk (($hw.Stockage | ForEach-Object { ($_ -split ' - ')[0] + ' - ' + ($_ -split ' - ')[1] }) -join "`n") ''
     Set-CardValue $script:TileOs $hw.Windows ''
     if ($script:HwBox) { $script:HwBox.Text = (Format-HardwareText $hw) }
-    if ($script:CardGpuDrv) {
-        $gpuTxt = ($hw.Graphique -join "`n")
-        if (-not $gpuTxt) { $gpuTxt = 'Carte graphique non détectée' }
-        Set-CardValue $script:CardGpuDrv $gpuTxt ''
-        Set-CardValue $script:CardCpuDrv ($hw.Processeur) ''
-        Set-CardValue $script:CardBoardDrv ($hw.CarteMere + "`n" + $hw.BIOS) ''
-    }
 }
 
 function Refresh-Hardware {
@@ -1035,43 +1031,224 @@ $script:LogBox.Anchor = 'Top, Bottom, Left, Right'
 $pgSoft.Controls.Add($script:LogBox)
 
 # ---------- Page : Pilotes ----------
+$script:DrvCards = @{}
+$script:DrvResult = @{}
+$script:DrvScanned = $false
+
+function Get-VerKey([string]$v) {
+    $k = ''
+    foreach ($g in ($v -split '\.')) { $k += (($g -replace '[^0-9]', '').TrimStart('0')) }
+    return $k.TrimEnd('0')
+}
+
+function Compare-DriverVersion([string]$kind, [string]$installed, [string]$latest) {
+    if (-not $installed -or -not $latest) { return $null }
+    if ($kind -eq 'bios') {
+        $a = [regex]::Match($installed, '^[Ff](\d+)([A-Za-z]*)')
+        $b = [regex]::Match($latest, '^[Ff](\d+)([A-Za-z]*)')
+        if (-not $a.Success -or -not $b.Success) { return $null }
+        $na = [int]$a.Groups[1].Value
+        $nb = [int]$b.Groups[1].Value
+        if ($na -lt $nb) { return -1 }
+        if ($na -gt $nb) { return 1 }
+        $r = [string]::Compare($a.Groups[2].Value, $b.Groups[2].Value, $true)
+        if ($r -lt 0) { return -1 }
+        if ($r -gt 0) { return 1 }
+        return 0
+    }
+    $ka = Get-VerKey $installed
+    $kb = Get-VerKey $latest
+    if ($ka -eq '' -or $kb -eq '') { return $null }
+    if ($ka -eq $kb) { return 0 }
+    $len = [Math]::Max($ka.Length, $kb.Length)
+    $r = [string]::CompareOrdinal($ka.PadRight($len, '0'), $kb.PadRight($len, '0'))
+    if ($r -lt 0) { return -1 }
+    return 1
+}
+
+function Get-InstalledDrivers {
+    $r = @{}
+    $pnp = @()
+    try { $pnp = @(Get-CimInstance Win32_PnPSignedDriver -ErrorAction Stop | Where-Object { $_.DeviceName -and $_.DriverVersion }) } catch {}
+    $pick = {
+        param($cls, $incl, $excl)
+        $pnp | Where-Object { $_.DeviceClass -eq $cls -and $_.DeviceName -match $incl -and ((-not $excl) -or ($_.DeviceName -notmatch $excl)) } | Sort-Object DriverDate -Descending | Select-Object -First 1
+    }
+    $m = & $pick 'MEDIA' '^Realtek' $null
+    if ($m) { $r['audio'] = @{ Version = [string]$m.DriverVersion; Name = [string]$m.DeviceName } }
+    $m = & $pick 'NET' 'Realtek' 'Wi-?Fi|Wireless|WLAN|Bluetooth|88\d\d'
+    if ($m) { $r['lan'] = @{ Version = [string]$m.DriverVersion; Name = [string]$m.DeviceName } }
+    $m = & $pick 'NET' 'Realtek.*(Wi-?Fi|Wireless|WLAN|88\d\d)' $null
+    if ($m) { $r['wifi'] = @{ Version = [string]$m.DriverVersion; Name = [string]$m.DeviceName } }
+    try {
+        $bios = Get-CimInstance Win32_BIOS
+        $r['bios'] = @{ Version = [string]$bios.SMBIOSBIOSVersion; Name = ([string]$script:BoardVendor + ' ' + [string]$script:BoardProduct) }
+    } catch {}
+    try {
+        $keys = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
+        $app = Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'AMD Chipset*' } | Select-Object -First 1
+        if ($app -and $app.DisplayVersion) { $r['chipset'] = @{ Version = [string]$app.DisplayVersion; Name = [string]$app.DisplayName } }
+    } catch {}
+    try {
+        foreach ($g in (Get-CimInstance Win32_VideoController)) {
+            if ($g.Name -match 'NVIDIA' -and $g.DriverVersion) {
+                $d = ([string]$g.DriverVersion) -replace '\.', ''
+                if ($d.Length -ge 5) {
+                    $n = $d.Substring($d.Length - 5)
+                    $r['gpu'] = @{ Version = ('{0}.{1}' -f $n.Substring(0, 3), $n.Substring(3)); Name = [string]$g.Name }
+                    break
+                }
+            }
+        }
+    } catch {}
+    return $r
+}
+
+function Get-DriverCatalog {
+    $url = $script:RepoRawUrl + '/drivers.json?t=' + [DateTime]::UtcNow.Ticks
+    try {
+        $resp = Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec 15
+        return ($resp.Content | ConvertFrom-Json)
+    } catch { return $null }
+}
+
+function Format-ShortDate([string]$d) {
+    try { return ([datetime]::Parse($d, [Globalization.CultureInfo]::InvariantCulture)).ToString('dd/MM/yyyy') } catch { return $d }
+}
+
+function Scan-Drivers {
+    $script:Form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
+    try {
+        Set-Status 'Analyse des pilotes...' 'Lecture des versions installées et du catalogue en ligne.'
+        $script:Form.Refresh()
+        $inst = Get-InstalledDrivers
+        $cat = Get-DriverCatalog
+        $catOk = ($cat -and ([string]$cat.board -eq [string]$script:BoardProduct))
+        $todo = 0
+        foreach ($k in @('gpu', 'chipset', 'bios', 'audio', 'lan', 'wifi')) {
+            $card = $script:DrvCards[$k]
+            $btn = $card.Tag.Button
+            $iv = ''; $name = ''
+            if ($inst.ContainsKey($k)) { $iv = [string]$inst[$k].Version; $name = [string]$inst[$k].Name }
+            $lv = ''; $ld = ''; $url = ''
+            if ($catOk) {
+                $latest = $cat.items.$k
+                if ($latest) { $lv = [string]$latest.version; $ld = [string]$latest.date; $url = [string]$latest.url }
+            }
+            $script:DrvResult[$k] = @{ Url = $url; Latest = $lv }
+            $shownInst = 'non détectée'
+            if ($iv) { $shownInst = $iv }
+            $line1 = 'Installée : ' + $shownInst
+            if ($lv) { $line1 += '     Dernière : ' + $lv }
+            $short = $name
+            if ($short.Length -gt 34) { $short = $short.Substring(0, 34) + '...' }
+            $line2 = $short
+            if ($ld) { $line2 = 'Publiée le ' + (Format-ShortDate $ld) + '  -  ' + $short }
+            $sub = $line1 + "`n" + $line2
+
+            if (-not $catOk) {
+                Set-CardValue $card 'Catalogue indisponible' $sub $script:C.Muted
+                $btn.Enabled = ($k -eq 'gpu')
+                continue
+            }
+            $cmp = Compare-DriverVersion $k $iv $lv
+            if ($k -eq 'gpu') { $btn.Text = 'Ouvrir la page NVIDIA' } else { $btn.Text = 'Télécharger la v' + $lv }
+            if ($null -eq $cmp) {
+                if ($iv) { Set-CardValue $card 'À vérifier' $sub $script:C.Warn }
+                else { Set-CardValue $card 'Version installée non détectée' $sub $script:C.Warn }
+                $btn.Enabled = $true
+            } elseif ($cmp -eq 0) {
+                Set-CardValue $card 'À jour' $sub $script:C.Good
+                $btn.Enabled = $false
+                $btn.Text = 'Rien à faire'
+            } elseif ($cmp -gt 0) {
+                Set-CardValue $card 'Plus récent que le site' $sub $script:C.Good
+                $btn.Enabled = $false
+                $btn.Text = 'Rien à faire'
+            } else {
+                Set-CardValue $card 'Mise à jour disponible' $sub $script:C.Warn
+                $btn.Enabled = $true
+                $todo++
+            }
+        }
+        if (-not $cat) {
+            Set-Status 'Catalogue en ligne inaccessible' 'Vérifie ta connexion. Les versions installées sont quand même affichées.'
+            Show-DriverInfo 'Impossible de lire le catalogue des dernières versions (GitHub).'
+        } elseif (-not $catOk) {
+            Set-Status 'Matériel non couvert par le catalogue' ('Le catalogue est prévu pour : ' + [string]$cat.board + '. Ta carte : ' + [string]$script:BoardProduct)
+            Show-DriverInfo ('Le catalogue de pilotes est prévu pour la carte ' + [string]$cat.board + ', pas pour ' + [string]$script:BoardProduct + '.')
+        } elseif ($todo -gt 0) {
+            Set-Status 'Analyse des pilotes terminée' ("$todo mise(s) à jour disponible(s). Clique sur Télécharger dans la case concernée.")
+        } else {
+            Set-Status 'Analyse des pilotes terminée' 'Tous tes pilotes suivis sont à jour.'
+        }
+    } finally {
+        $script:Form.Cursor = [System.Windows.Forms.Cursors]::Default
+    }
+}
+
+function Open-DriverDownload([string]$key) {
+    if ($key -eq 'gpu') { Open-GpuDriver; return }
+    $res = $script:DrvResult[$key]
+    if (-not $res -or -not $res.Url) { Show-DriverInfo 'Lien indisponible : clique sur Analyser mes pilotes (connexion requise).'; return }
+    if ($res.Url -notmatch '^https://(download\.gigabyte\.com|www\.nvidia\.com|www\.amd\.com)/') { Show-DriverInfo 'Lien refusé (domaine non autorisé).'; return }
+    if ($key -eq 'bios') {
+        $msg = "Tu vas télécharger le BIOS " + $res.Latest + ".`n`nMise à jour du BIOS : à faire uniquement si nécessaire, PC branché, sans jamais l'éteindre pendant l'opération.`n`nContinuer ?"
+        $ans = [System.Windows.Forms.MessageBox]::Show($msg, 'Mise à jour du BIOS', 'YesNo', 'Warning')
+        if ($ans -ne 'Yes') { return }
+    }
+    Start-Process $res.Url
+    if ($key -eq 'bios') {
+        Show-DriverInfo ("Téléchargement du BIOS " + $res.Latest + " lancé. Ensuite : dézippe, copie le fichier sur une clé USB (FAT32), redémarre, entre dans le BIOS (touche Suppr) puis utilise Q-Flash.")
+    } else {
+        Show-DriverInfo ("Téléchargement lancé (version " + $res.Latest + "). Ensuite : dézippe le fichier, lance l'installeur à l'intérieur (clic droit, Exécuter en tant qu'administrateur), puis redémarre le PC.")
+    }
+}
+
 $pgDrv = New-Page 'drivers'
-New-Heading $pgDrv 'Pilotes' 'Les pilotes importants passent par les sites officiels, pour éviter les mauvais pilotes.'
+New-Heading $pgDrv 'Pilotes' 'Compare tes versions installées avec les dernières, et télécharge directement la bonne.'
+
+$btnDrvScan = New-FlatButton 'Analyser mes pilotes' 240 38 $true
+$btnDrvScan.Location = New-Object System.Drawing.Point(34, 100)
+$btnDrvScan.Add_Click({ Scan-Drivers })
+$pgDrv.Controls.Add($btnDrvScan)
 
 $drvFlow = New-Object System.Windows.Forms.FlowLayoutPanel
-$drvFlow.Location = New-Object System.Drawing.Point(34, 104)
-$drvFlow.Size = New-Object System.Drawing.Size(900, 400)
-$drvFlow.Anchor = 'Top, Left, Right'
+$drvFlow.Location = New-Object System.Drawing.Point(34, 152)
+$drvFlow.Size = New-Object System.Drawing.Size(900, 430)
+$drvFlow.Anchor = 'Top, Left, Right, Bottom'
 $drvFlow.BackColor = $script:C.Bg
 $drvFlow.WrapContents = $true
+$drvFlow.AutoScroll = $true
 $pgDrv.Controls.Add($drvFlow)
 
-function New-DriverCard([string]$title, [string]$btnText, [scriptblock]$onClick) {
-    $c = New-Card 420 170 $title '...' 10.5
+function New-DriverCard([string]$key, [string]$title) {
+    $c = New-Card 420 140 $title 'Clique sur Analyser mes pilotes' 11.5
     $c.Tag.Reserve = 56
-    $b = New-FlatButton $btnText 220 38 $true
-    $b.Location = New-Object System.Drawing.Point(18, 116)
-    $b.Add_Click($onClick)
+    $c.Tag.Color = $script:C.Muted
+    $b = New-FlatButton 'Télécharger' 270 36 $true
+    $b.Tag = $key
+    $b.Location = New-Object System.Drawing.Point(18, 96)
+    $b.Add_Click({ param($s, $e) Open-DriverDownload ([string]$s.Tag) })
     $c.Controls.Add($b)
+    $c.Tag.Button = $b
     $drvFlow.Controls.Add($c)
-    return $c
+    $script:DrvCards[$key] = $c
 }
-$script:CardGpuDrv   = New-DriverCard 'Carte graphique' 'Ouvrir le site du pilote' { Open-GpuDriver }
-$script:CardCpuDrv   = New-DriverCard 'Chipset du processeur' 'Ouvrir la page chipset' { Open-ChipsetDriver }
-$script:CardBoardDrv = New-DriverCard 'Carte mère et BIOS' 'Ouvrir le support' { Open-BoardSupport }
-$cardWu = New-DriverCard 'Windows Update' 'Ouvrir Windows Update' {
-    Start-Process 'ms-settings:windowsupdate'
-    Show-DriverInfo "Windows Update ouvert. Pense aussi à 'Options avancées > Mises à jour facultatives' pour les pilotes."
-}
-Set-CardValue $cardWu "Correctifs de sécurité Windows et pilotes facultatifs." ''
+New-DriverCard 'gpu' 'Carte graphique'
+New-DriverCard 'chipset' 'Chipset AMD'
+New-DriverCard 'bios' 'Carte mère (BIOS)'
+New-DriverCard 'audio' 'Audio'
+New-DriverCard 'lan' 'Réseau (LAN)'
+New-DriverCard 'wifi' 'Wi-Fi'
 
 $script:DriverMsg = New-Object System.Windows.Forms.Label
 $script:DriverMsg.Text = ''
 $script:DriverMsg.ForeColor = $script:C.Muted
 $script:DriverMsg.Font = New-Object System.Drawing.Font('Segoe UI', 10)
-$script:DriverMsg.Location = New-Object System.Drawing.Point(34, 520)
-$script:DriverMsg.Size = New-Object System.Drawing.Size(880, 70)
-$script:DriverMsg.Anchor = 'Top, Left, Right'
+$script:DriverMsg.Location = New-Object System.Drawing.Point(34, 590)
+$script:DriverMsg.Size = New-Object System.Drawing.Size(880, 64)
+$script:DriverMsg.Anchor = 'Left, Right, Bottom'
 $pgDrv.Controls.Add($script:DriverMsg)
 
 # ---------- Page : Materiel ----------
@@ -1147,6 +1324,7 @@ $script:NavMarker.BackColor = $script:C.Accent2
 $side.Controls.Add($script:NavMarker)
 
 function Show-Page([string]$key) {
+    if ($key -eq 'drivers' -and -not $script:DrvScanned) { $script:DrvScanned = $true; $script:Pages[$key].Visible = $true; Scan-Drivers }
     foreach ($k in $script:Pages.Keys) { $script:Pages[$k].Visible = ($k -eq $key) }
     foreach ($b in $script:NavButtons) {
         if ($b.Tag -eq $key) {

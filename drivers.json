@@ -1,0 +1,36 @@
+{
+  "updated": "2026-12-02",
+  "board": "B850 GAMING WIFI6",
+  "items": {
+    "gpu": {
+      "version": "621.24",
+      "date": "2026-11-12",
+      "url": "https://www.nvidia.com/fr-fr/drivers/"
+    },
+    "chipset": {
+      "version": "8.09.10.2141",
+      "date": "2026-11-24",
+      "url": "https://download.gigabyte.com/FileList/Driver/mb_driver_597_chipset_8.09.10.2141.zip?v=4ac98abc8349ad3aba3dfdb2791c222f"
+    },
+    "bios": {
+      "version": "F12e",
+      "date": "2026-10-19",
+      "url": "https://download.gigabyte.com/FileList/BIOS/mb_bios_b850-gaming-wf6_8arpl319_f12e.zip?v=a4c5550fa140d9e5a2e18a763f68cbf0"
+    },
+    "audio": {
+      "version": "6.0.9927.1",
+      "date": "2026-01-16",
+      "url": "https://download.gigabyte.com/FileList/Driver/mb_driver_612_realtekdch_6.0.9927.1.zip?v=5445439edfce59e0fe8c93e08214ced9"
+    },
+    "lan": {
+      "version": "11.29.50.0202",
+      "date": "2026-06-24",
+      "url": "https://download.gigabyte.com/FileList/Driver/mb_driver_654_w11_11.29.50.0202.zip?v=04d967ff1547fbaee11375158ea0d33a"
+    },
+    "wifi": {
+      "version": "6101.19.137.0",
+      "date": "2026-08-20",
+      "url": "https://download.gigabyte.com/FileList/Driver/mb_driver_2692_realtek8851wifi_6101.19.137.0_n.zip?v=f319f309b35a5355b83e979664e6dd3e"
+    }
+  }
+}
