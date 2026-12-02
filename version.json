@@ -1,1 +1,1 @@
-{"version": "2.5.2", "file": "PCUpdateHub.ps1", "sha256": "ED785C2D30D40E09143CCD631D1AB385ABEE1CD13B1FD4BE298FB1FD8BA2E42F", "notes": "Bouton pour epingler a la barre des taches."}
+{"version": "2.6.0", "file": "PCUpdateHub.ps1", "sha256": "CD22D949A0E77582FB65D1A19AE8ECE8561E51D517F5C020073F4C24D47D3594", "notes": "Nouvelle page Dossiers : naviguer dans les dossiers, trier par taille/date, mettre a la Corbeille."}

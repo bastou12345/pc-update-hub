@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.5.2'
+$script:AppVersion = '2.6.0'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -1882,6 +1882,225 @@ $script:UninstTimer.Add_Tick({
     try { Refresh-Hardware } catch {}
 })
 
+# ---------- Page : Dossiers ----------
+$script:BrowsePath = ''
+$script:BrowseEntries = @()
+$script:BrowseSort = 'Name'
+$script:BrowseDesc = $false
+$script:BrowseLoaded = $false
+$script:BrowseBlock = @($env:windir, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramData, ($env:USERPROFILE + '\AppData')) | Where-Object { $_ }
+$script:BrowseNoOpen = '\.(exe|bat|cmd|ps1|msi|scr|vbs|js|com|lnk|reg)$'
+
+function Test-BrowseProtected([string]$path) {
+    foreach ($b in $script:BrowseBlock) {
+        if ($path -eq $b -or $path.StartsWith($b + '\', [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    if ($path -match '^[A-Za-z]:\\?$') { return $true }
+    if ($path -match '\\(\$Recycle\.Bin|System Volume Information)(\\|$)') { return $true }
+    return $false
+}
+
+$pgBr = New-Page 'folders'
+New-Heading $pgBr 'Dossiers' 'Entre dans tes dossiers, regarde ce qu''il y a dedans et fais ton tri.'
+
+function New-BrButton([string]$text, [int]$w, [int]$x, [int]$y, [bool]$primary = $false) {
+    $b = New-FlatButton $text $w 34 $primary
+    $b.Location = New-Object System.Drawing.Point($x, $y)
+    $pgBr.Controls.Add($b)
+    return $b
+}
+$btnBrUp   = New-BrButton '↑ Dossier parent' 150 34 96
+$btnBrPc   = New-BrButton 'Ce PC' 90 192 96
+$btnBrDesk = New-BrButton 'Bureau' 100 290 96
+$btnBrDoc  = New-BrButton 'Documents' 120 398 96
+$btnBrDl   = New-BrButton 'Téléchargements' 170 526 96
+$btnBrImg  = New-BrButton 'Images' 100 704 96
+$btnBrVid  = New-BrButton 'Vidéos' 100 812 96
+$btnBrSize = New-BrButton 'Calculer la taille des dossiers' 270 34 138 $true
+$btnBrDel  = New-BrButton 'Mettre à la Corbeille' 220 312 138
+$btnBrOpen = New-BrButton 'Ouvrir dans l''Explorateur' 250 540 138
+
+$script:BrowsePathLbl = New-Object System.Windows.Forms.Label
+$script:BrowsePathLbl.ForeColor = $script:C.Accent2
+$script:BrowsePathLbl.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 10.5)
+$script:BrowsePathLbl.AutoSize = $false
+$script:BrowsePathLbl.Location = New-Object System.Drawing.Point(36, 182)
+$script:BrowsePathLbl.Size = New-Object System.Drawing.Size(900, 24)
+$pgBr.Controls.Add($script:BrowsePathLbl)
+
+$script:BrowseList = New-Object System.Windows.Forms.ListView
+$script:BrowseList.View = 'Details'
+$script:BrowseList.FullRowSelect = $true
+$script:BrowseList.MultiSelect = $true
+$script:BrowseList.HideSelection = $false
+$script:BrowseList.BorderStyle = 'None'
+$script:BrowseList.BackColor = $script:C.Card
+$script:BrowseList.ForeColor = $script:C.Text
+$script:BrowseList.Font = New-Object System.Drawing.Font('Segoe UI', 10.5)
+[void]$script:BrowseList.Columns.Add('Nom', 430)
+[void]$script:BrowseList.Columns.Add('Taille', 110)
+[void]$script:BrowseList.Columns.Add('Modifié le', 150)
+[void]$script:BrowseList.Columns.Add('Type', 130)
+$script:BrowseList.Location = New-Object System.Drawing.Point(34, 210)
+$script:BrowseList.Size = New-Object System.Drawing.Size(900, 330)
+$script:BrowseList.Anchor = 'Top, Left'
+$pgBr.Controls.Add($script:BrowseList)
+
+$script:BrowseMsg = New-Object System.Windows.Forms.Label
+$script:BrowseMsg.ForeColor = $script:C.Muted
+$script:BrowseMsg.Font = New-Object System.Drawing.Font('Segoe UI', 10.5)
+$script:BrowseMsg.Location = New-Object System.Drawing.Point(34, 552)
+$script:BrowseMsg.Size = New-Object System.Drawing.Size(900, 50)
+$script:BrowseMsg.Anchor = 'Top, Left'
+$script:BrowseMsg.Text = 'Double-clique sur un dossier pour entrer dedans. Clique sur un titre de colonne pour trier (Taille, Date...).'
+$pgBr.Controls.Add($script:BrowseMsg)
+
+function Show-Folder {
+    $e = @($script:BrowseEntries)
+    switch ($script:BrowseSort) {
+        'Size' { $e = @($e | Sort-Object @{ Expression = { $_.Size }; Descending = $script:BrowseDesc }, Name) }
+        'Date' { $e = @($e | Sort-Object @{ Expression = { if ($_.Date) { $_.Date } else { [datetime]::MinValue } }; Descending = $script:BrowseDesc }) }
+        default { $e = @($e | Sort-Object @{ Expression = { -not $_.IsDir } }, @{ Expression = { $_.Name }; Descending = $script:BrowseDesc }) }
+    }
+    $script:BrowseList.BeginUpdate()
+    $script:BrowseList.Items.Clear()
+    foreach ($x in $e) {
+        $li = New-Object System.Windows.Forms.ListViewItem($x.Name)
+        $sz = '—'; if ($x.Size -ge 0) { $sz = Format-Size $x.Size }
+        $dt = ''; if ($x.Date) { $dt = $x.Date.ToString('dd/MM/yyyy HH:mm') }
+        [void]$li.SubItems.Add($sz)
+        [void]$li.SubItems.Add($dt)
+        [void]$li.SubItems.Add($x.Type)
+        $li.Tag = $x.Path
+        if ($x.IsDir) { $li.ForeColor = $script:C.Accent2 }
+        [void]$script:BrowseList.Items.Add($li)
+    }
+    $script:BrowseList.EndUpdate()
+    $where = 'Ce PC'; if ($script:BrowsePath) { $where = $script:BrowsePath }
+    $script:BrowsePathLbl.Text = $where
+    $nd = @($e | Where-Object { $_.IsDir }).Count
+    $script:BrowseMsg.Text = ("$nd dossier(s), " + ($e.Count - $nd) + ' fichier(s). Double-clique pour entrer. Les tailles de dossiers se calculent avec le bouton bleu.')
+}
+
+function Load-Folder([string]$path) {
+    $ents = @()
+    try {
+        if (-not $path) {
+            foreach ($d in (Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction Stop)) {
+                $ents += [pscustomobject]@{ Name = ($d.DeviceID + '\'); Path = ($d.DeviceID + '\'); IsDir = $true; Size = [double]($d.Size - $d.FreeSpace); Date = $null; Type = 'Disque' }
+            }
+        } else {
+            foreach ($c in (Get-ChildItem -LiteralPath $path -Force -ErrorAction Stop)) {
+                $isDir = [bool]$c.PSIsContainer
+                $sz = [double]-1; $ty = 'Dossier'
+                if (-not $isDir) { $sz = [double]$c.Length; $ty = (($c.Extension.TrimStart('.').ToUpper() + ' fichier').Trim()) }
+                $ents += [pscustomobject]@{ Name = $c.Name; Path = $c.FullName; IsDir = $isDir; Size = $sz; Date = $c.LastWriteTime; Type = $ty }
+            }
+        }
+    } catch {
+        $script:BrowseMsg.Text = 'Je ne peux pas ouvrir ce dossier (accès refusé ou introuvable).'
+        return
+    }
+    $script:BrowsePath = $path
+    $script:BrowseEntries = $ents
+    Show-Folder
+}
+
+$btnBrUp.Add_Click({
+    if (-not $script:BrowsePath) { return }
+    $par = ''
+    try { $par = Split-Path -Parent $script:BrowsePath } catch {}
+    Load-Folder $par
+})
+$btnBrPc.Add_Click({ Load-Folder '' })
+$btnBrDesk.Add_Click({ Load-Folder ([Environment]::GetFolderPath('Desktop')) })
+$btnBrDoc.Add_Click({ Load-Folder ([Environment]::GetFolderPath('MyDocuments')) })
+$btnBrDl.Add_Click({ Load-Folder (Join-Path $env:USERPROFILE 'Downloads') })
+$btnBrImg.Add_Click({ Load-Folder ([Environment]::GetFolderPath('MyPictures')) })
+$btnBrVid.Add_Click({ Load-Folder ([Environment]::GetFolderPath('MyVideos')) })
+
+$script:BrowseList.Add_DoubleClick({
+    if ($script:BrowseList.SelectedItems.Count -eq 0) { return }
+    $p = [string]$script:BrowseList.SelectedItems[0].Tag
+    $ent = $script:BrowseEntries | Where-Object { $_.Path -eq $p } | Select-Object -First 1
+    if (-not $ent) { return }
+    if ($ent.IsDir) { Load-Folder $p; return }
+    if ($p -match $script:BrowseNoOpen) { $script:BrowseMsg.Text = 'Je n''ouvre pas les programmes depuis ici, par sécurité.'; return }
+    try { Start-Process -FilePath $p } catch { $script:BrowseMsg.Text = 'Impossible d''ouvrir ce fichier.' }
+})
+
+$script:BrowseList.Add_ColumnClick({
+    param($s, $e)
+    $key = 'Name'
+    if ($e.Column -eq 1) { $key = 'Size' } elseif ($e.Column -eq 2) { $key = 'Date' }
+    if ($script:BrowseSort -eq $key) { $script:BrowseDesc = -not $script:BrowseDesc }
+    else { $script:BrowseSort = $key; $script:BrowseDesc = ($key -ne 'Name') }
+    Show-Folder
+})
+
+$script:BrowseList.Add_SelectedIndexChanged({
+    $n = $script:BrowseList.SelectedItems.Count
+    if ($n -eq 0) { return }
+    $tot = [double]0; $unknown = 0
+    foreach ($it in $script:BrowseList.SelectedItems) {
+        $ent = $script:BrowseEntries | Where-Object { $_.Path -eq [string]$it.Tag } | Select-Object -First 1
+        if ($ent -and $ent.Size -ge 0) { $tot += $ent.Size } else { $unknown++ }
+    }
+    $t = "$n sélectionné(s) : " + (Format-Size $tot)
+    if ($unknown -gt 0) { $t += " (+ $unknown dossier(s) dont la taille n'est pas calculée)" }
+    $script:BrowseMsg.Text = $t
+})
+
+$btnBrSize.Add_Click({
+    if (-not $script:BrowsePath) { $script:BrowseMsg.Text = 'Entre d''abord dans un disque.'; return }
+    $dirs = @($script:BrowseEntries | Where-Object { $_.IsDir -and $_.Size -lt 0 })
+    if ($dirs.Count -eq 0) { $script:BrowseMsg.Text = 'Toutes les tailles sont déjà calculées.'; return }
+    $script:Form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
+    try {
+        $i = 0
+        foreach ($d in $dirs) {
+            $i++
+            $script:BrowseMsg.Text = "Calcul $i/$($dirs.Count) : $($d.Name)..."
+            $script:BrowseMsg.Refresh()
+            [System.Windows.Forms.Application]::DoEvents()
+            try { $d.Size = (Get-ItemBytes (Get-Item -LiteralPath $d.Path -Force -ErrorAction Stop)) } catch { $d.Size = 0 }
+        }
+        $script:BrowseSort = 'Size'; $script:BrowseDesc = $true
+        Show-Folder
+        $script:BrowseMsg.Text = 'Tailles calculées, triées du plus gros au plus petit. ' + $script:BrowseMsg.Text
+    } finally { $script:Form.Cursor = [System.Windows.Forms.Cursors]::Default }
+})
+
+$btnBrDel.Add_Click({
+    $paths = @($script:BrowseList.SelectedItems | ForEach-Object { [string]$_.Tag })
+    if ($paths.Count -eq 0) { $script:BrowseMsg.Text = 'Sélectionne d''abord ce que tu veux supprimer (Ctrl + clic pour en choisir plusieurs).'; return }
+    foreach ($p in $paths) {
+        if (Test-BrowseProtected $p) { $script:BrowseMsg.Text = 'Je ne supprime pas ' + $p + ' : c''est un dossier important pour Windows ou tes programmes.'; return }
+    }
+    $names = ($paths | Select-Object -First 5 | ForEach-Object { '- ' + (Split-Path -Leaf $_) }) -join "`n"
+    if ($paths.Count -gt 5) { $names += "`n... et " + ($paths.Count - 5) + ' autre(s)' }
+    $q = "Mettre ces $($paths.Count) élément(s) à la Corbeille ?`n`n$names`n`nTu pourras les récupérer depuis la Corbeille."
+    if ([System.Windows.Forms.MessageBox]::Show($q, 'Mettre à la Corbeille', 'YesNo', 'Question') -ne 'Yes') { return }
+    Add-Type -AssemblyName Microsoft.VisualBasic
+    $ok = 0
+    foreach ($p in $paths) {
+        try {
+            if (Test-Path -LiteralPath $p -PathType Container) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p, 'OnlyErrorDialogs', 'SendToRecycleBin') }
+            else { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, 'OnlyErrorDialogs', 'SendToRecycleBin') }
+            $ok++
+        } catch {}
+    }
+    Load-Folder $script:BrowsePath
+    $script:BrowseMsg.Text = "$ok élément(s) mis à la Corbeille. " + $script:BrowseMsg.Text
+    try { Refresh-Hardware } catch {}
+})
+
+$btnBrOpen.Add_Click({
+    try {
+        if ($script:BrowsePath) { Start-Process explorer.exe ('"' + $script:BrowsePath + '"') } else { Start-Process 'shell:MyComputerFolder' }
+    } catch {}
+})
+
 # ---------- Page : Materiel ----------
 $pgHw = New-Page 'hardware'
 New-Heading $pgHw 'Matériel' 'Le détail complet de ta configuration.'
@@ -2050,6 +2269,7 @@ $script:NavMarker.BackColor = $script:C.Accent2
 $side.Controls.Add($script:NavMarker)
 
 function Show-Page([string]$key) {
+    if ($key -eq 'folders' -and -not $script:BrowseLoaded) { $script:BrowseLoaded = $true; Load-Folder (Join-Path $env:USERPROFILE 'Downloads') }
     if ($key -eq 'drivers' -and -not $script:DrvScanned) { $script:DrvScanned = $true; $script:Pages[$key].Visible = $true; Scan-Drivers }
     foreach ($k in $script:Pages.Keys) { $script:Pages[$k].Visible = ($k -eq $key) }
     foreach ($b in $script:NavButtons) {
@@ -2088,8 +2308,9 @@ New-NavButton 'Logiciels' 'soft' 160
 New-NavButton 'Pilotes' 'drivers' 210
 New-NavButton 'Matériel' 'hardware' 260
 New-NavButton 'Programmes' 'apps' 310
-New-NavButton 'Nettoyage' 'clean' 360
-New-NavButton 'Paramètres' 'settings' 410
+New-NavButton 'Dossiers' 'folders' 360
+New-NavButton 'Nettoyage' 'clean' 410
+New-NavButton 'Paramètres' 'settings' 460
 
 
 
@@ -2117,7 +2338,7 @@ function Set-DarkChrome {
         [void][Win32.Dwm]::DwmSetWindowAttribute($h, 36, [ref]$txt, 4)
     } catch {}
     try {
-        $targets = @($script:ListView, $script:CleanList, $script:AppList, $script:LogBox, $script:HwBox, $script:Content)
+        $targets = @($script:ListView, $script:CleanList, $script:AppList, $script:BrowseList, $script:LogBox, $script:HwBox, $script:Content)
         foreach ($k in $script:Pages.Keys) { $targets += $script:Pages[$k] }
         foreach ($c in $targets) {
             if ($c) { [void][Win32.Dwm]::SetWindowTheme($c.Handle, 'DarkMode_Explorer', $null) }
@@ -2140,6 +2361,9 @@ function Update-Layout {
     $script:HwBox.Width = $w
     $script:CleanList.Width = $w
     $script:AppList.Width = $w
+    $script:BrowseList.Width = $w
+    $script:BrowseMsg.Width = $w
+    $script:BrowsePathLbl.Width = $w
     $script:AppMsg.Width = $w
     $script:CleanMsg.Width = $w
     $script:DriverMsg.Width = $w
