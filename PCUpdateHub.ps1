@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.2.3'
+$script:AppVersion = '2.2.4'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -1858,7 +1858,10 @@ $script:AnimTimer.Start()
 $script:CycleTimer = New-Object System.Windows.Forms.Timer
 $script:CycleTimer.Interval = 1000
 $script:CycleTimer.Add_Tick({
-    if ($script:ShowEvent -and $script:ShowEvent.WaitOne(0)) { Show-MainWindow }
+    if ($script:ShowEvent -and $script:ShowEvent.WaitOne(0)) {
+        Show-MainWindow
+        if ($script:AppState -eq 'idle' -and -not $script:Busy) { Start-AppCheck $false }
+    }
     if ((Get-Date) -ge $script:NextCycle) { Start-BackgroundCycle }
 })
 

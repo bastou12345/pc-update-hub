@@ -1,6 +1,6 @@
 {
-  "version": "2.2.3",
+  "version": "2.2.4",
   "file": "PCUpdateHub.ps1",
-  "sha256": "6D9B6B0176C1243D4F67D5C9B6FAEDE58B17F26756F773AE7B88557D33E433B4",
-  "notes": "Barre de titre et barres de défilement sombres, plus de contours blancs."
+  "sha256": "09259FB89911C21AFD15D8FD58623BCC30602A0348A56701412D45BBBBE7E704",
+  "notes": "Vérification de mise à jour à chaque réouverture depuis l'icône ou l'exe."
 }
