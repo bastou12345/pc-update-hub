@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.7.1'
+$script:AppVersion = '2.8.0'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -1562,8 +1562,57 @@ function Invoke-Clean($it) {
     } catch {}
 }
 
-$pgClean = New-Page 'clean'
-New-Heading $pgClean 'Nettoyage' 'Libère de la place en supprimant ce qui ne sert plus. Rien d''important n''est touché.'
+$pgHub = New-Page 'clean'
+New-Heading $pgHub 'Nettoyage et tri' 'Tous mes conseils au même endroit : fichiers inutiles, programmes à désinstaller et dossiers à trier.'
+$script:CleanTabBtns = @()
+$script:CleanTabs = @{}
+$script:TabPanels = @()
+$tx = 34
+foreach ($td in @(@('home', 'Mes conseils', 150), @('clean', 'Fichiers inutiles', 170), @('apps', 'Programmes', 150), @('folders', 'Mes dossiers', 150))) {
+    $tb = New-FlatButton $td[1] $td[2] 34 $false
+    $tb.Location = New-Object System.Drawing.Point($tx, 92)
+    $tb.Tag = $td[0]
+    $tb.Add_Click({ param($s, $e) Show-CleanTab ([string]$s.Tag) })
+    $pgHub.Controls.Add($tb)
+    $script:CleanTabBtns += $tb
+    $tx += $td[2] + 10
+}
+function New-TabPanel([string]$key) {
+    $p = New-Object System.Windows.Forms.Panel
+    $p.Location = New-Object System.Drawing.Point(0, 40)
+    $p.Size = New-Object System.Drawing.Size(960, 620)
+    $p.BackColor = $script:C.Bg
+    $p.Visible = $false
+    $pgHub.Controls.Add($p)
+    $script:CleanTabs[$key] = $p
+    $script:TabPanels += $p
+    return $p
+}
+$script:TabHome = New-TabPanel 'home'
+$script:TabClean = New-TabPanel 'clean'
+$script:TabApps = New-TabPanel 'apps'
+$script:TabFolders = New-TabPanel 'folders'
+$pgClean = $script:TabClean
+$pgApps = $script:TabApps
+$pgBr = $script:TabFolders
+
+function Show-CleanTab([string]$key) {
+    foreach ($k in @($script:CleanTabs.Keys)) { $script:CleanTabs[$k].Visible = ($k -eq $key) }
+    foreach ($b in $script:CleanTabBtns) {
+        if ([string]$b.Tag -eq $key) { $b.BackColor = $script:C.Accent; $b.FlatAppearance.BorderColor = $script:C.Accent }
+        else { $b.BackColor = (Rgb 38 42 60); $b.FlatAppearance.BorderColor = $script:C.CardBorder }
+    }
+    if ($key -eq 'folders' -and -not $script:BrowseLoaded) { $script:BrowseLoaded = $true; Load-Folder (Join-Path $env:USERPROFILE 'Downloads') }
+}
+
+function Fit-LastColumn($lv) {
+    try {
+        $n = $lv.Columns.Count; $sum = 0
+        for ($i = 0; $i -lt $n - 1; $i++) { $sum += $lv.Columns[$i].Width }
+        $w = $lv.ClientSize.Width - $sum - 2
+        if ($w -gt 120) { $lv.Columns[$n - 1].Width = $w }
+    } catch {}
+}
 
 $btnCleanScan = New-FlatButton 'Analyser' 140 38 $false
 $btnCleanScan.Location = New-Object System.Drawing.Point(34, 100)
@@ -1574,7 +1623,7 @@ $pgClean.Controls.Add($btnCleanGo)
 $btnCleanDl = New-FlatButton 'Trier mes téléchargements' 250 38 $false
 $btnCleanDl.Location = New-Object System.Drawing.Point(434, 100)
 $btnCleanDl.Add_Click({
-    Show-Page 'folders'
+    Show-CleanTab 'folders'
     $script:BrowseLoaded = $true
     Load-Folder (Join-Path $env:USERPROFILE 'Downloads')
     Select-Recommended
@@ -1628,6 +1677,7 @@ function Scan-Clean {
             if ($li.Checked) { $sum += $b }
             $script:CleanList.Refresh()
         }
+        $script:CleanSum = $sum
         $adv = 'Ton PC est déjà propre, rien d''urgent.'
         if ($sum -ge 5GB) { $adv = 'Ça vaut vraiment le coup, lance le nettoyage.' }
         elseif ($sum -ge 1GB) { $adv = 'Ça vaut le coup, lance le nettoyage.' }
@@ -1665,7 +1715,9 @@ $btnCleanGo.Add_Click({
 
 # ---------- Page : Programmes ----------
 $script:AppProtect = 'Microsoft|Windows|\.NET|WebView2|NVIDIA|AMD |Radeon|Realtek|Intel|GIGABYTE|Gigabyte|Chipset|Driver|PC Update Hub|Visual C\+\+'
+$script:AppComponent = 'Service|Common Components|Runtime|Redistributable|Control Panels?|Helper|Component|Plug-?in|Framework|SDK|Updater|Bridge|Agent|Codec|Toolkit|Extension|Connector|Bundle|Support'
 $script:AppRows = @()
+$script:AppShowAll = $false
 $script:UninstProc = $null
 $script:UninstApp = $null
 
@@ -1676,22 +1728,91 @@ function Get-AppRoot($loc) {
     return $null
 }
 
+function Get-NormName([string]$n) {
+    $x = $n.ToLower() -replace '\(.*?\)', '' -replace '[0-9][0-9\.\-_]*', ''
+    return ($x -replace '[^a-z]', '')
+}
+
+function ConvertFrom-Rot13([string]$s) {
+    $sb = New-Object System.Text.StringBuilder
+    foreach ($ch in $s.ToCharArray()) {
+        $c = [int]$ch
+        if ($c -ge 97 -and $c -le 122) { [void]$sb.Append([char]((($c - 97 + 13) % 26) + 97)) }
+        elseif ($c -ge 65 -and $c -le 90) { [void]$sb.Append([char]((($c - 65 + 13) % 26) + 65)) }
+        else { [void]$sb.Append($ch) }
+    }
+    return $sb.ToString()
+}
+
+# Windows note la derniere fois qu'un programme est lance depuis un raccourci (cle "UserAssist")
+function Get-UsageIndex {
+    $kf = @{}
+    $pairs = @(
+        @('{6D809377-6AF0-444B-8957-A3773F02200E}', $env:ProgramW6432), @('{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}', ${env:ProgramFiles(x86)}),
+        @('{905E63B6-C1BF-494E-B29C-65B732D3D21A}', $env:ProgramFiles), @('{F38BF404-1D43-42F2-9305-67DE0B28FC23}', $env:windir),
+        @('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}', (Join-Path $env:windir 'System32')), @('{D65231B0-B2F1-4857-A4CE-A8E7C6EA7D27}', (Join-Path $env:windir 'SysWOW64')),
+        @('{F1B32785-6FBA-4FCF-9D55-7B8E7F157091}', $env:LOCALAPPDATA), @('{3EB685DB-65F9-4CF6-A03A-E3EF65729F3D}', $env:APPDATA),
+        @('{5E6C858F-0E22-4760-9AFE-EA3317B67173}', $env:USERPROFILE), @('{62AB5D82-FDC1-4DC3-A9DD-070D1D495D97}', $env:ProgramData),
+        @('{FDD39AD0-238F-46AF-ADB4-6C85480369C7}', [Environment]::GetFolderPath('MyDocuments')), @('{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}', [Environment]::GetFolderPath('Desktop')),
+        @('{374DE290-123F-4565-9164-39C4925E467B}', (Join-Path $env:USERPROFILE 'Downloads')),
+        @('{A77F5D77-2E2B-44C3-A6A2-ABA601054A51}', (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs')),
+        @('{0139D44E-6AFE-49F2-8690-3DAFCAE6FFB8}', (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs'))
+    )
+    foreach ($p in $pairs) { if ($p[1]) { $kf[$p[0]] = [string]$p[1] } }
+
+    $list = New-Object System.Collections.Generic.List[object]
+    try {
+        $base = 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\UserAssist'
+        foreach ($g in (Get-ChildItem $base -ErrorAction SilentlyContinue)) {
+            $key = Get-Item -LiteralPath ($g.PSPath + '\Count') -ErrorAction SilentlyContinue
+            if (-not $key) { continue }
+            foreach ($vn in $key.GetValueNames()) {
+                $data = $key.GetValue($vn)
+                if (($data -isnot [byte[]]) -or $data.Length -lt 68) { continue }
+                $ft = [BitConverter]::ToInt64($data, 60)
+                if ($ft -le 0) { continue }
+                $when = $null
+                try { $when = [DateTime]::FromFileTime($ft) } catch { continue }
+                $path = ConvertFrom-Rot13 $vn
+                if ($path -match '^(\{[0-9A-Fa-f\-]{36}\})\\?(.*)$') {
+                    $bs = $kf[$Matches[1].ToUpper()]
+                    if ($bs) { $path = (Join-Path $bs $Matches[2]) }
+                }
+                $leaf = ''
+                try { $leaf = [IO.Path]::GetFileNameWithoutExtension(($path -split '\\')[-1]) } catch {}
+                $list.Add([pscustomobject]@{ Path = $path; Norm = (Get-NormName $leaf); When = $when })
+            }
+        }
+    } catch {}
+    try {
+        foreach ($f in (Get-ChildItem 'C:\Windows\Prefetch\*.pf' -ErrorAction SilentlyContinue)) {
+            if ($f.Name -match '^(.+)-[0-9A-F]{8}\.pf$') {
+                $list.Add([pscustomobject]@{ Path = ''; Norm = (Get-NormName ([IO.Path]::GetFileNameWithoutExtension($Matches[1]))); When = $f.LastWriteTime })
+            }
+        }
+    } catch {}
+    return $list
+}
+
+function Format-Ago($when) {
+    $d = [int]((Get-Date) - $when).TotalDays
+    if ($d -le 1) { return 'aujourd''hui' }
+    if ($d -lt 60) { return "il y a $d j" }
+    return ('il y a ' + [int]($d / 30) + ' mois')
+}
+
 function Get-InstalledApps {
     $keys = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*')
     $raw = @(Get-ItemProperty -Path $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -and -not $_.SystemComponent -and -not $_.ParentKeyName -and ($_.UninstallString -or $_.QuietUninstallString) })
 
-    # dernier lancement connu (Windows garde la trace des programmes lances)
-    $last = @{}
+    $usage = Get-UsageIndex
+    $runPaths = @(); $runNorms = @()
     try {
-        foreach ($f in (Get-ChildItem 'C:\Windows\Prefetch\*.pf' -ErrorAction SilentlyContinue)) {
-            if ($f.Name -match '^(.+)-[0-9A-F]{8}\.pf$') {
-                $n = $Matches[1].ToUpper()
-                if (-not $last.ContainsKey($n) -or $f.LastWriteTime -gt $last[$n]) { $last[$n] = $f.LastWriteTime }
-            }
+        foreach ($pr in (Get-Process -ErrorAction SilentlyContinue)) {
+            $runNorms += (Get-NormName $pr.ProcessName)
+            try { if ($pr.Path) { $runPaths += $pr.Path } } catch {}
         }
     } catch {}
-    $running = @()
-    try { $running = @(Get-Process -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Path } catch {} } | Where-Object { $_ }) } catch {}
     $startup = @()
     foreach ($rk in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run')) {
         try { $o = Get-ItemProperty $rk -ErrorAction SilentlyContinue; foreach ($p in $o.PSObject.Properties) { if ($p.Name -notmatch '^PS') { $startup += [string]$p.Value } } } catch {}
@@ -1702,54 +1823,80 @@ function Get-InstalledApps {
         $name = [string]$a.DisplayName
         if ($seen.ContainsKey($name)) { continue }
         $seen[$name] = $true
+        $nn = Get-NormName $name
         $root = Get-AppRoot $a.InstallLocation
         if (-not $root -and $a.DisplayIcon) {
             $ic = ([string]$a.DisplayIcon -split ',')[0].Trim('"')
-            try { $d = Split-Path -Parent $ic; $root = Get-AppRoot $d } catch {}
+            try { $root = Get-AppRoot (Split-Path -Parent $ic) } catch {}
         }
-        $when = $null; $isRun = $false; $atStart = $false
-        if ($root -and $root -notmatch '^[A-Za-z]:\\?$' -and $root -ne $env:windir) {
-            try {
-                foreach ($x in (Get-ChildItem -LiteralPath $root -Filter *.exe -Recurse -Depth 1 -ErrorAction SilentlyContinue)) {
-                    $k = $x.Name.ToUpper()
-                    if ($last.ContainsKey($k) -and (-not $when -or $last[$k] -gt $when)) { $when = $last[$k] }
-                }
-            } catch {}
-            foreach ($rp in $running) { if ($rp.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { $isRun = $true; break } }
+        if ($root -and ($root -match '^[A-Za-z]:\\?$' -or $root -eq $env:windir -or $root -eq $env:ProgramFiles -or $root -eq ${env:ProgramFiles(x86)})) { $root = $null }
+
+        $when = $null
+        foreach ($u in $usage) {
+            $hit = $false
+            if ($root -and $u.Path -and $u.Path.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { $hit = $true }
+            elseif ($nn.Length -ge 5 -and $u.Norm.Length -ge 5 -and ($u.Norm -eq $nn -or $u.Norm.StartsWith($nn) -or $nn.StartsWith($u.Norm))) { $hit = $true }
+            if ($hit -and (-not $when -or $u.When -gt $when)) { $when = $u.When }
+        }
+        $isRun = $false; $atStart = $false
+        if ($root) {
+            foreach ($rp in $runPaths) { if ($rp.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { $isRun = $true; break } }
             foreach ($sp in $startup) { if ($sp -like ('*' + $root + '*')) { $atStart = $true; break } }
         }
-        $state = 'Usage inconnu'; $order = 2
-        if ($isRun) { $state = 'En cours maintenant'; $order = 4 }
-        elseif ($when) {
-            $days = [int]((Get-Date) - $when).TotalDays
-            if ($days -le 30) { $state = "Utilisé il y a $days j"; $order = 3 }
-            elseif ($days -le 180) { $state = "Rarement utilisé ($days j)"; $order = 1 }
-            else { $state = 'Dormant (plus de 6 mois)'; $order = 0 }
-        }
+        if (-not $isRun -and $nn.Length -ge 5) { foreach ($rn in $runNorms) { if ($rn.Length -ge 5 -and ($rn -eq $nn -or $rn.StartsWith($nn))) { $isRun = $true; break } } }
+
         $size = 0
         if ($a.EstimatedSize) { $size = [double]$a.EstimatedSize * 1KB }
+        $installed = $null
+        try { if ($a.InstallDate -match '^\d{8}$') { $installed = [datetime]::ParseExact([string]$a.InstallDate, 'yyyyMMdd', $null) } } catch {}
+        $isProt = ($name -match $script:AppProtect -or [string]$a.Publisher -match 'Microsoft')
+        $isComp = ($name -match $script:AppComponent)
+        $sz = ''; if ($size -gt 0) { $sz = ' Il libère ' + (Format-Size $size) + '.' }
+
+        $level = 0; $state = 'Aucune trace'; $adv = ''
+        if ($isRun) { $state = 'En cours maintenant' }
+        elseif ($when) { $state = Format-Ago $when }
+        if ($isProt) { $adv = 'Important pour Windows, tes pilotes ou cette appli : ne pas toucher.' }
+        elseif ($isRun) { $adv = 'Tu t''en sers en ce moment : garde-le.' }
+        elseif ($isComp -and -not $when) { $adv = 'Composant utilisé par un autre programme : garde-le tant que tu utilises le programme principal.' }
+        elseif ($when) {
+            $days = [int]((Get-Date) - $when).TotalDays
+            if ($days -le 30) { $adv = 'Tu l''utilises régulièrement : garde-le.' }
+            elseif ($days -le 180) { $level = 2; $adv = 'Rarement utilisé (' + (Format-Ago $when) + ') : garde-le si tu y tiens, sinon désinstalle.' + $sz }
+            else { $level = 1; $adv = 'Dormant depuis ' + [int]($days / 30) + ' mois : je te conseille de le désinstaller.' + $sz }
+        } else {
+            $old = ((-not $installed) -or (((Get-Date) - $installed).TotalDays -gt 90))
+            if ($size -ge 200MB -and $old -and -not $isComp) { $level = 2; $adv = 'Aucune trace d''utilisation : à vérifier (garde-le si tu t''en sers sans raccourci).' + $sz }
+            else { $adv = 'Pas assez d''infos : décide selon ton usage.' }
+        }
+        if ($atStart -and $level -ge 1) { $adv += ' Il se lance aussi au démarrage de Windows.' }
+        if ($isProt) { $level = 0 }
+
         $cmd = [string]$a.QuietUninstallString
         if (-not $cmd) { $cmd = [string]$a.UninstallString }
         $rows += [pscustomobject]@{
-            Name = $name; Size = $size; State = $state; Order = $order; Start = $atStart; Root = $root; Cmd = $cmd
-            Key = [string]$a.PSPath; Protected = ($name -match $script:AppProtect -or [string]$a.Publisher -match 'Microsoft')
+            Name = $name; Size = $size; When = $when; State = $state; Level = $level; Advice = $adv; Running = $isRun
+            Start = $atStart; Root = $root; Cmd = $cmd; Key = [string]$a.PSPath; Protected = $isProt
         }
     }
-    return @($rows | Sort-Object Order, @{ Expression = 'Size'; Descending = $true })
+    return @($rows | Sort-Object @{ Expression = 'Level'; Descending = $true }, @{ Expression = 'Size'; Descending = $true })
 }
 
-$pgApps = New-Page 'apps'
-New-Heading $pgApps 'Programmes' 'Tout ce qui est installé sur ton PC : ce qui sert, ce qui dort, et tu décides.'
-
-$btnAppsScan = New-FlatButton 'Analyser mes programmes' 260 38 $true
+$btnAppsScan = New-FlatButton 'Analyser' 160 38 $true
 $btnAppsScan.Location = New-Object System.Drawing.Point(34, 100)
 $pgApps.Controls.Add($btnAppsScan)
-$btnAppsDel = New-FlatButton 'Désinstaller' 160 38 $false
-$btnAppsDel.Location = New-Object System.Drawing.Point(304, 100)
+$btnAppsDel = New-FlatButton 'Désinstaller' 150 38 $false
+$btnAppsDel.Location = New-Object System.Drawing.Point(204, 100)
 $pgApps.Controls.Add($btnAppsDel)
-$btnAppsDir = New-FlatButton 'Ouvrir son dossier' 200 38 $false
-$btnAppsDir.Location = New-Object System.Drawing.Point(474, 100)
+$btnAppsDir = New-FlatButton 'Ouvrir son dossier' 190 38 $false
+$btnAppsDir.Location = New-Object System.Drawing.Point(364, 100)
 $pgApps.Controls.Add($btnAppsDir)
+$btnAppsStart = New-FlatButton 'Au démarrage' 150 38 $false
+$btnAppsStart.Location = New-Object System.Drawing.Point(564, 100)
+$pgApps.Controls.Add($btnAppsStart)
+$btnAppsFilter = New-FlatButton 'Voir tous' 150 38 $false
+$btnAppsFilter.Location = New-Object System.Drawing.Point(724, 100)
+$pgApps.Controls.Add($btnAppsFilter)
 
 $script:AppList = New-Object System.Windows.Forms.ListView
 $script:AppList.View = 'Details'
@@ -1760,17 +1907,18 @@ $script:AppList.BorderStyle = 'None'
 $script:AppList.BackColor = $script:C.Card
 $script:AppList.ForeColor = $script:C.Text
 $script:AppList.Font = New-Object System.Drawing.Font('Segoe UI', 10.5)
-[void]$script:AppList.Columns.Add('Programme', 330)
-[void]$script:AppList.Columns.Add('Taille', 90)
-[void]$script:AppList.Columns.Add('Utilisation', 220)
-[void]$script:AppList.Columns.Add('Démarre avec Windows', 170)
+[void]$script:AppList.Columns.Add('Programme', 270)
+[void]$script:AppList.Columns.Add('Taille', 80)
+[void]$script:AppList.Columns.Add('Dernier usage', 140)
+[void]$script:AppList.Columns.Add('Démarrage', 90)
+[void]$script:AppList.Columns.Add('Mon conseil', 320)
 $script:AppList.Location = New-Object System.Drawing.Point(34, 152)
 $script:AppList.Size = New-Object System.Drawing.Size(900, 360)
 $script:AppList.Anchor = 'Top, Left'
 $pgApps.Controls.Add($script:AppList)
 
 $script:AppMsg = New-Object System.Windows.Forms.Label
-$script:AppMsg.Text = 'Clique sur Analyser. Je trie en premier ce qui dort depuis longtemps : ce sont les meilleurs candidats.'
+$script:AppMsg.Text = 'Clique sur Analyser : je te montre les programmes que je te conseille de désinstaller.'
 $script:AppMsg.ForeColor = $script:C.Muted
 $script:AppMsg.Font = New-Object System.Drawing.Font('Segoe UI', 10.5)
 $script:AppMsg.Location = New-Object System.Drawing.Point(34, 526)
@@ -1778,20 +1926,31 @@ $script:AppMsg.Size = New-Object System.Drawing.Size(900, 60)
 $script:AppMsg.Anchor = 'Top, Left'
 $pgApps.Controls.Add($script:AppMsg)
 
-function Get-AppAdvice($a) {
-    $big = ($a.Size -ge 500MB)
-    $sz = ''; if ($a.Size -gt 0) { $sz = ' (' + (Format-Size $a.Size) + ')' }
-    $t = ''
-    if ($a.Protected) { return 'Mon conseil : ne touche pas à celui-ci, il sert à Windows, à tes pilotes ou à cette appli.' }
-    switch ($a.Order) {
-        4 { $t = 'Mon conseil : tu t''en sers en ce moment, garde-le.' }
-        3 { $t = 'Mon conseil : tu l''utilises régulièrement, garde-le.' }
-        1 { $t = 'Mon conseil : tu t''en sers rarement. Garde-le si tu y tiens, sinon tu peux le désinstaller.' }
-        0 { if ($big) { $t = 'Mon conseil : il dort depuis plus de 6 mois et il est lourd' + $sz + '. Bon candidat à désinstaller, tu pourras toujours le réinstaller.' } else { $t = 'Mon conseil : il dort depuis plus de 6 mois. Si tu ne le reconnais plus ou ne t''en sers plus, désinstalle-le.' } }
-        default { $t = 'Mon conseil : je ne sais pas à quelle fréquence tu t''en sers. Ouvre son dossier ou décide selon ton usage.' }
+function Show-Apps {
+    $rows = @($script:AppRows)
+    $rec = @($rows | Where-Object { $_.Level -ge 1 })
+    $auto = $false
+    if (-not $script:AppShowAll) {
+        if ($rec.Count -gt 0) { $rows = $rec } else { $auto = $true }
     }
-    if ($a.Start -and $a.Order -in @(0, 1, 2)) { $t += ' Il se lance au démarrage de Windows : s''il ne te sert pas souvent, ça ralentit le démarrage.' }
-    return $t
+    $btnAppsFilter.Text = $(if ($script:AppShowAll -or $auto) { 'Mes conseils' } else { 'Voir tous' })
+    $script:AppList.BeginUpdate()
+    $script:AppList.Items.Clear()
+    foreach ($r in $rows) {
+        $li = New-Object System.Windows.Forms.ListViewItem($r.Name)
+        $sz = '?'; if ($r.Size -gt 0) { $sz = Format-Size $r.Size }
+        [void]$li.SubItems.Add($sz)
+        [void]$li.SubItems.Add($r.State)
+        [void]$li.SubItems.Add($(if ($r.Start) { 'Oui' } else { '' }))
+        [void]$li.SubItems.Add($r.Advice)
+        $li.Tag = $r.Name
+        if ($r.Level -eq 1) { $li.ForeColor = $script:C.Warn }
+        elseif ($r.Level -eq 2) { $li.ForeColor = (Rgb 200 170 120) }
+        elseif ($r.Running) { $li.ForeColor = $script:C.Good }
+        [void]$script:AppList.Items.Add($li)
+    }
+    $script:AppList.EndUpdate()
+    Fit-LastColumn $script:AppList
 }
 
 function Scan-Apps {
@@ -1800,28 +1959,17 @@ function Scan-Apps {
         $script:AppMsg.Text = 'Analyse en cours, ça peut prendre une minute...'
         $script:AppMsg.Refresh()
         $script:AppRows = @(Get-InstalledApps)
-        $script:AppList.BeginUpdate()
-        $script:AppList.Items.Clear()
-        foreach ($r in $script:AppRows) {
-            $li = New-Object System.Windows.Forms.ListViewItem($r.Name)
-            $sz = '?'; if ($r.Size -gt 0) { $sz = Format-Size $r.Size }
-            [void]$li.SubItems.Add($sz)
-            [void]$li.SubItems.Add($(if ($r.Protected) { $r.State + '  · protégé' } else { $r.State }))
-            [void]$li.SubItems.Add($(if ($r.Start) { 'Oui' } else { '' }))
-            $li.Tag = $r.Name
-            if ($r.Order -eq 0) { $li.ForeColor = $script:C.Warn }
-            elseif ($r.Order -eq 4) { $li.ForeColor = $script:C.Good }
-            [void]$script:AppList.Items.Add($li)
-        }
-        $script:AppList.EndUpdate()
-        $dorm = @($script:AppRows | Where-Object { $_.Order -eq 0 -and -not $_.Protected }).Count
-        $dormSize = [double]0
-        foreach ($r in $script:AppRows) { if ($r.Order -eq 0 -and -not $r.Protected) { $dormSize += $r.Size } }
+        $l1 = @($script:AppRows | Where-Object { $_.Level -eq 1 })
+        $l2 = @($script:AppRows | Where-Object { $_.Level -eq 2 })
+        $s1 = [double]0; foreach ($r in $l1) { $s1 += $r.Size }
         $startN = @($script:AppRows | Where-Object { $_.Start }).Count
-        $txt = "$($script:AppRows.Count) programmes trouvés. "
-        if ($dorm -gt 0) { $txt += "Mon conseil : $dorm dorment depuis plus de 6 mois (en orange, " + (Format-Size $dormSize) + " à récupérer). Regarde-les en premier. " } else { $txt += 'Aucun programme ne dort depuis longtemps, ton PC est bien tenu. ' }
-        if ($startN -gt 8) { $txt += "$startN programmes démarrent avec Windows : c'est beaucoup, vérifie ceux dont tu n'as pas besoin (bouton « Au démarrage »). " }
+        $txt = "$($script:AppRows.Count) programmes analysés. "
+        if ($l1.Count -gt 0) { $txt += "Mon conseil : désinstalle les $($l1.Count) programme(s) en orange (" + (Format-Size $s1) + ' à récupérer). ' }
+        if ($l2.Count -gt 0) { $txt += "$($l2.Count) autre(s) sont à vérifier (en beige). " }
+        if ($l1.Count -eq 0 -and $l2.Count -eq 0) { $txt += 'Rien à désinstaller en priorité, ton PC est bien tenu. ' }
+        if ($startN -gt 8) { $txt += "$startN programmes démarrent avec Windows : vérifie-les avec le bouton « Au démarrage ». " }
         $script:AppMsg.Text = $txt + 'Clique sur un programme pour lire mon conseil.'
+        Show-Apps
     } finally { $script:Form.Cursor = [System.Windows.Forms.Cursors]::Default }
 }
 
@@ -1832,13 +1980,15 @@ function Get-SelectedApp {
 }
 
 $btnAppsScan.Add_Click({ Scan-Apps })
-$btnAppsStart = New-FlatButton 'Au démarrage' 170 38 $false
-$btnAppsStart.Location = New-Object System.Drawing.Point(684, 100)
+$btnAppsFilter.Add_Click({
+    if ($script:AppRows.Count -eq 0) { Scan-Apps; return }
+    $script:AppShowAll = -not $script:AppShowAll
+    Show-Apps
+})
 $btnAppsStart.Add_Click({ try { Start-Process 'ms-settings:startupapps' } catch {} })
-$pgApps.Controls.Add($btnAppsStart)
 $script:AppList.Add_SelectedIndexChanged({
     $a = Get-SelectedApp
-    if ($a) { $script:AppMsg.Text = $a.Name + ' - ' + (Get-AppAdvice $a) }
+    if ($a) { $script:AppMsg.Text = $a.Name + ' - ' + $a.Advice }
 })
 $btnAppsDir.Add_Click({
     $a = Get-SelectedApp
@@ -1847,10 +1997,10 @@ $btnAppsDir.Add_Click({
 })
 $btnAppsDel.Add_Click({
     $a = Get-SelectedApp
-    if (-not $a) { $script:AppMsg.Text = 'Sélectionne d''abord un programme.'; return }
+    if (-not $a) { $script:AppMsg.Text = 'Sélectionne d''abord un programme dans la liste.'; return }
     if ($script:UninstProc) { $script:AppMsg.Text = 'Une désinstallation est déjà en cours.'; return }
     if ($a.Protected) { $script:AppMsg.Text = 'Ce composant est important pour Windows, tes pilotes ou cette appli : je ne propose pas de le supprimer.'; return }
-    $q = 'Désinstaller « ' + $a.Name + ' » ?' + "`n`nJe lance son désinstalleur officiel. Ensuite je regarde s'il reste un dossier et je te propose de le mettre à la Corbeille." + "`n`nTes documents personnels ne sont pas touchés."
+    $q = 'Désinstaller « ' + $a.Name + ' » ?' + "`n`nMon conseil : " + $a.Advice + "`n`nJe lance son désinstalleur officiel. Ensuite je regarde s'il reste un dossier et je te propose de le mettre à la Corbeille. Tes documents personnels ne sont pas touchés."
     if ([System.Windows.Forms.MessageBox]::Show($q, 'Désinstaller', 'YesNo', 'Question') -ne 'Yes') { return }
     try {
         $script:UninstApp = $a
@@ -1952,8 +2102,6 @@ function Get-FileAdvice($c, [bool]$isDir, [string]$folder, $nameSet) {
     return $r
 }
 
-$pgBr = New-Page 'folders'
-New-Heading $pgBr 'Dossiers' 'Entre dans tes dossiers, regarde ce qu''il y a dedans et fais ton tri.'
 
 function New-BrButton([string]$text, [int]$w, [int]$x, [int]$y, [bool]$primary = $false) {
     $b = New-FlatButton $text $w 34 $primary
@@ -2032,6 +2180,7 @@ function Show-Folder {
         [void]$script:BrowseList.Items.Add($li)
     }
     $script:BrowseList.EndUpdate()
+    Fit-LastColumn $script:BrowseList
     $where = 'Ce PC'; if ($script:BrowsePath) { $where = $script:BrowsePath }
     $script:BrowsePathLbl.Text = $where
     $nd = @($e | Where-Object { $_.IsDir }).Count
@@ -2044,7 +2193,7 @@ function Show-Folder {
     $script:BrowseMsg.Text = $txt
 }
 
-function Load-Folder([string]$path) {
+function Get-FolderEntries([string]$path) {
     $ents = @()
     try {
         if (-not $path) {
@@ -2063,12 +2212,18 @@ function Load-Folder([string]$path) {
                 $ents += [pscustomobject]@{ Name = $c.Name; Path = $c.FullName; IsDir = $isDir; Size = $sz; Date = $c.LastWriteTime; Type = $ty; Level = [int]$adv.Level; Advice = [string]$adv.Text }
             }
         }
-    } catch {
+    } catch { return $null }
+    return ,$ents
+}
+
+function Load-Folder([string]$path) {
+    $ents = Get-FolderEntries $path
+    if ($null -eq $ents) {
         $script:BrowseMsg.Text = 'Je ne peux pas ouvrir ce dossier (accès refusé ou introuvable).'
         return
     }
     $script:BrowsePath = $path
-    $script:BrowseEntries = $ents
+    $script:BrowseEntries = @($ents)
     Show-Folder
 }
 
@@ -2181,6 +2336,103 @@ $btnBrOpen.Add_Click({
         if ($script:BrowsePath) { Start-Process explorer.exe ('"' + $script:BrowsePath + '"') } else { Start-Process 'shell:MyComputerFolder' }
     } catch {}
 })
+
+# ---------- Onglet : Mes conseils ----------
+$pgHome = $script:TabHome
+$script:CleanSum = [double]0
+
+$btnHomeScan = New-FlatButton 'Tout analyser' 180 38 $true
+$btnHomeScan.Location = New-Object System.Drawing.Point(34, 100)
+$pgHome.Controls.Add($btnHomeScan)
+$btnHomeOpen = New-FlatButton 'Ouvrir la ligne choisie' 220 38 $false
+$btnHomeOpen.Location = New-Object System.Drawing.Point(224, 100)
+$pgHome.Controls.Add($btnHomeOpen)
+
+$script:HomeList = New-Object System.Windows.Forms.ListView
+$script:HomeList.View = 'Details'
+$script:HomeList.FullRowSelect = $true
+$script:HomeList.HideSelection = $false
+$script:HomeList.MultiSelect = $false
+$script:HomeList.BorderStyle = 'None'
+$script:HomeList.BackColor = $script:C.Card
+$script:HomeList.ForeColor = $script:C.Text
+$script:HomeList.Font = New-Object System.Drawing.Font('Segoe UI', 11)
+[void]$script:HomeList.Columns.Add('Ce que je te conseille', 700)
+[void]$script:HomeList.Columns.Add('Place gagnée', 150)
+$script:HomeList.Location = New-Object System.Drawing.Point(34, 152)
+$script:HomeList.Size = New-Object System.Drawing.Size(900, 230)
+$script:HomeList.Anchor = 'Top, Left'
+$pgHome.Controls.Add($script:HomeList)
+
+$script:HomeMsg = New-Object System.Windows.Forms.Label
+$script:HomeMsg.Text = 'Clique sur « Tout analyser » : je regarde tes fichiers, tes programmes et tes téléchargements, et je te dis quoi faire.'
+$script:HomeMsg.ForeColor = $script:C.Muted
+$script:HomeMsg.Font = New-Object System.Drawing.Font('Segoe UI', 10.5)
+$script:HomeMsg.Location = New-Object System.Drawing.Point(34, 396)
+$script:HomeMsg.Size = New-Object System.Drawing.Size(900, 80)
+$script:HomeMsg.Anchor = 'Top, Left'
+$pgHome.Controls.Add($script:HomeMsg)
+
+function Add-HomeRow([string]$text, [string]$gain, [string]$key) {
+    $li = New-Object System.Windows.Forms.ListViewItem($text)
+    [void]$li.SubItems.Add($gain)
+    $li.Tag = $key
+    if ($key) { $li.ForeColor = $script:C.Warn }
+    [void]$script:HomeList.Items.Add($li)
+}
+
+function Scan-All {
+    $script:Form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
+    try {
+        $script:HomeMsg.Text = 'Analyse en cours : fichiers, programmes, téléchargements... ça peut prendre une minute.'
+        $script:HomeMsg.Refresh()
+        Scan-Clean
+        Scan-Apps
+        $dl = @()
+        $dEnts = Get-FolderEntries (Join-Path $env:USERPROFILE 'Downloads')
+        if ($null -ne $dEnts) { $dl = @($dEnts | Where-Object { $_.Level -eq 1 }) }
+        $dlSize = [double]0; foreach ($x in $dl) { if ($x.Size -gt 0) { $dlSize += $x.Size } }
+        $l1 = @($script:AppRows | Where-Object { $_.Level -eq 1 })
+        $l2 = @($script:AppRows | Where-Object { $_.Level -eq 2 })
+        $s1 = [double]0; foreach ($r in $l1) { $s1 += $r.Size }
+        $startN = @($script:AppRows | Where-Object { $_.Start }).Count
+
+        $script:HomeList.Items.Clear()
+        $total = [double]0
+        if ($script:CleanSum -ge 20MB) { Add-HomeRow 'Nettoyer les fichiers inutiles (temporaires, cache Windows, Corbeille)' (Format-Size $script:CleanSum) 'clean'; $total += $script:CleanSum }
+        if ($l1.Count -gt 0) {
+            $names = (($l1 | Select-Object -First 3) | ForEach-Object { $_.Name }) -join ', '
+            Add-HomeRow ("Désinstaller $($l1.Count) programme(s) que tu n'utilises plus : $names") (Format-Size $s1) 'apps'
+            $total += $s1
+        }
+        if ($l2.Count -gt 0) { Add-HomeRow ("Vérifier $($l2.Count) programme(s) rarement utilisés ou sans trace d'usage") '' 'apps' }
+        if ($dl.Count -gt 0) {
+            Add-HomeRow ("Supprimer $($dl.Count) fichier(s) inutiles dans Téléchargements (installeurs déjà installés, doublons...)") (Format-Size $dlSize) 'folders'
+            $total += $dlSize
+        }
+        if ($startN -gt 8) { Add-HomeRow ("Vérifier les $startN programmes qui démarrent avec Windows (ça ralentit le démarrage)") '' 'startup' }
+        if ($script:HomeList.Items.Count -eq 0) { Add-HomeRow 'Rien à faire pour l''instant : ton PC est bien tenu.' '' '' }
+        Fit-LastColumn $script:HomeList
+        if ($total -gt 0) { $script:HomeMsg.Text = 'Au total, tu peux récupérer environ ' + (Format-Size $total) + '. Choisis une ligne puis clique sur « Ouvrir la ligne choisie » (ou double-clique) : je te montre exactement quoi supprimer.' }
+        else { $script:HomeMsg.Text = 'Analyse terminée.' }
+    } finally { $script:Form.Cursor = [System.Windows.Forms.Cursors]::Default }
+}
+
+function Open-HomeRow {
+    if ($script:HomeList.SelectedItems.Count -eq 0) { $script:HomeMsg.Text = 'Choisis d''abord une ligne.'; return }
+    $k = [string]$script:HomeList.SelectedItems[0].Tag
+    switch ($k) {
+        'clean' { Show-CleanTab 'clean' }
+        'apps' { $script:AppShowAll = $false; Show-CleanTab 'apps'; Show-Apps }
+        'folders' { Show-CleanTab 'folders'; $script:BrowseLoaded = $true; Load-Folder (Join-Path $env:USERPROFILE 'Downloads'); Select-Recommended }
+        'startup' { try { Start-Process 'ms-settings:startupapps' } catch {} }
+    }
+}
+$btnHomeScan.Add_Click({ Scan-All })
+$btnHomeOpen.Add_Click({ Open-HomeRow })
+$script:HomeList.Add_DoubleClick({ Open-HomeRow })
+
+Show-CleanTab 'home'
 
 # ---------- Page : Materiel ----------
 $pgHw = New-Page 'hardware'
@@ -2350,7 +2602,6 @@ $script:NavMarker.BackColor = $script:C.Accent2
 $side.Controls.Add($script:NavMarker)
 
 function Show-Page([string]$key) {
-    if ($key -eq 'folders' -and -not $script:BrowseLoaded) { $script:BrowseLoaded = $true; Load-Folder (Join-Path $env:USERPROFILE 'Downloads') }
     if ($key -eq 'drivers' -and -not $script:DrvScanned) { $script:DrvScanned = $true; $script:Pages[$key].Visible = $true; Scan-Drivers }
     foreach ($k in $script:Pages.Keys) { $script:Pages[$k].Visible = ($k -eq $key) }
     foreach ($b in $script:NavButtons) {
@@ -2388,10 +2639,8 @@ New-NavButton 'Tableau de bord' 'dash' 110
 New-NavButton 'Logiciels' 'soft' 160
 New-NavButton 'Pilotes' 'drivers' 210
 New-NavButton 'Matériel' 'hardware' 260
-New-NavButton 'Programmes' 'apps' 310
-New-NavButton 'Dossiers' 'folders' 360
-New-NavButton 'Nettoyage' 'clean' 410
-New-NavButton 'Paramètres' 'settings' 460
+New-NavButton 'Nettoyage' 'clean' 310
+New-NavButton 'Paramètres' 'settings' 360
 
 
 
@@ -2419,7 +2668,7 @@ function Set-DarkChrome {
         [void][Win32.Dwm]::DwmSetWindowAttribute($h, 36, [ref]$txt, 4)
     } catch {}
     try {
-        $targets = @($script:ListView, $script:CleanList, $script:AppList, $script:BrowseList, $script:LogBox, $script:HwBox, $script:Content)
+        $targets = @($script:ListView, $script:CleanList, $script:AppList, $script:BrowseList, $script:HomeList, $script:LogBox, $script:HwBox, $script:Content)
         foreach ($k in $script:Pages.Keys) { $targets += $script:Pages[$k] }
         foreach ($c in $targets) {
             if ($c) { [void][Win32.Dwm]::SetWindowTheme($c.Handle, 'DarkMode_Explorer', $null) }
@@ -2441,6 +2690,10 @@ function Update-Layout {
     $btnTech.Left = 34 + $w - $btnTech.Width
     $script:HwBox.Width = $w
     $script:CleanList.Width = $w
+    foreach ($lv in @($script:HomeList, $script:CleanList, $script:AppList, $script:BrowseList)) { Fit-LastColumn $lv }
+    foreach ($tp in $script:TabPanels) { $tp.Width = $w + 68 }
+    $script:HomeList.Width = $w
+    $script:HomeMsg.Width = $w
     $script:AppList.Width = $w
     $script:BrowseList.Width = $w
     $script:BrowseMsg.Width = $w

@@ -1,1 +1,1 @@
-{"version": "2.7.1", "file": "PCUpdateHub.ps1", "sha256": "96074378E3DA5589EE62D8896BFD080E9B9A04E4E19B3DDEE3AD5B5D9763C803", "notes": "Les fichiers systeme (desktop.ini...) ne sont plus conseilles a la suppression."}
+{"version": "2.8.0", "file": "PCUpdateHub.ps1", "sha256": "20D87D9668D58E672DB88B8AE8D707A2F92D81740B682DF36F6F2F4D0DE8658C", "notes": "Nettoyage et tri : conseils, programmes a desinstaller et dossiers reunis sur une seule page."}
