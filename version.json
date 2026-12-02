@@ -1,6 +1,6 @@
 {
-  "version": "2.0.0",
+  "version": "2.0.1",
   "file": "PCUpdateHub.ps1",
-  "sha256": "09B85CD6CD62D8334B6018B8C8A8911054D7637908972EE49A80498BBCF82F18",
-  "notes": "Nouvelle interface avec menu latéral, bandeau RGB et mise à jour automatique."
+  "sha256": "33F1B7E22C849E9939AC447CDC4DB7C7FAFBFBDE9B392199CD4F814E4FD8FC45",
+  "notes": "Pilotes : ouvre directement la bonne page officielle (NVIDIA, AMD chipset, Gigabyte) avec les choix à faire."
 }

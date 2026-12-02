@@ -4,7 +4,7 @@
 #  a jour tout seul depuis GitHub.
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
-$script:AppVersion = '2.0.0'
+$script:AppVersion = '2.0.1'
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
 
@@ -735,11 +735,24 @@ function Show-DriverInfo([string]$text) {
 function Open-GpuDriver {
     $names = $script:GpuList -join ' '
     if ($names -match 'NVIDIA') {
+        $model = ''
+        if ($names -match 'RTX\s*(\d)(\d)(\d\d)\s*(Ti\s*SUPER|Ti|SUPER)?') {
+            $model = ('GeForce RTX {0}{1}{2} {3}' -f $Matches[1], $Matches[2], $Matches[3], $Matches[4]).Trim()
+            $serie = ('GeForce RTX {0}{1} Series' -f $Matches[1], $Matches[2])
+        } elseif ($names -match 'GTX\s*(\d{3,4})\s*(Ti|SUPER)?') {
+            $model = ('GeForce GTX {0} {1}' -f $Matches[1], $Matches[2]).Trim()
+            $serie = 'GeForce GTX Series'
+        }
+        try { if ($model) { [System.Windows.Forms.Clipboard]::SetText($model) } } catch {}
         Start-Process 'https://www.nvidia.com/fr-fr/drivers/'
-        Show-DriverInfo "Page des pilotes NVIDIA ouverte. Astuce : l'application NVIDIA (NVIDIA App) détecte et installe le pilote toute seule."
-    } elseif ($names -match 'Radeon RX|Radeon Pro|Radeon') {
+        if ($model) {
+            Show-DriverInfo ("Page officielle NVIDIA ouverte. Choisis : Type de produit = GeForce | Série = $serie | Produit = $model | Système = Windows 11 | Type de pilote = Game Ready | puis Rechercher. Le modèle est copié dans le presse-papiers. Compare avec ta version actuelle affichée dans Matériel.")
+        } else {
+            Show-DriverInfo "Page officielle NVIDIA ouverte. Utilise la détection automatique ou l'application NVIDIA."
+        }
+    } elseif ($names -match 'Radeon') {
         Start-Process 'https://www.amd.com/fr/support/download/drivers.html'
-        Show-DriverInfo "Page des pilotes AMD ouverte (AMD Software Adrenalin fait la détection automatique)."
+        Show-DriverInfo "Page AMD ouverte. Clique sur Graphiques, puis ta Radeon, ou installe AMD Software Adrenalin qui détecte tout seul."
     } elseif ($names -match 'Intel') {
         Start-Process 'https://www.intel.com/content/www/us/en/support/detect.html'
         Show-DriverInfo "Page de détection Intel ouverte."
@@ -750,8 +763,17 @@ function Open-GpuDriver {
 
 function Open-ChipsetDriver {
     if ($script:CpuVendor -match 'AMD') {
-        Start-Process 'https://www.amd.com/fr/support/download/drivers.html'
-        Show-DriverInfo "Processeur AMD détecté. Dans la page : Chipsets, puis ton socket (ex. AM5), et télécharge le pilote chipset."
+        $p = [string]$script:BoardProduct
+        $chip = ''
+        if ($p -match '(X870E|X870|B850|B840|A620|B650E|B650|X670E|X670)') { $chip = $Matches[1].ToLower(); $sock = 'am5' }
+        elseif ($p -match '(X570|B550|A520|B450|X470|B350|A320|X370)') { $chip = $Matches[1].ToLower(); $sock = 'am4' }
+        if ($chip) {
+            Start-Process ("https://www.amd.com/en/support/downloads/drivers.html/chipsets/$sock/$chip.html")
+            Show-DriverInfo ("Page officielle AMD des pilotes chipset $($chip.ToUpper()) ouverte (socket $($sock.ToUpper())). Télécharge 'AMD Chipset Drivers' en haut de la liste. Pour le comparer, regarde la version dans 'Ajouter ou supprimer des programmes' (AMD Chipset Software).")
+        } else {
+            Start-Process 'https://www.amd.com/fr/support/download/drivers.html'
+            Show-DriverInfo "Processeur AMD détecté. Dans la page : Chipsets, puis ton socket, puis ton chipset."
+        }
     } elseif ($script:CpuVendor -match 'Intel') {
         Start-Process 'https://www.intel.com/content/www/us/en/support/detect.html'
         Show-DriverInfo "Processeur Intel détecté. Utilise l'Intel Driver and Support Assistant."
@@ -761,18 +783,20 @@ function Open-ChipsetDriver {
 }
 
 function Open-BoardSupport {
-    $v = $script:BoardVendor
-    $p = $script:BoardProduct
-    $url = switch -Regex ($v) {
-        'GIGABYTE'       { 'https://www.gigabyte.com/Support' }
-        'Micro-Star|MSI' { 'https://www.msi.com/support' }
-        'ASUS'           { 'https://www.asus.com/support/' }
-        'ASRock'         { 'https://www.asrock.com/support/' }
-        default          { 'https://www.google.com/search?q=' + [uri]::EscapeDataString("$v $p BIOS drivers") }
+    $v = [string]$script:BoardVendor
+    $p = [string]$script:BoardProduct
+    $url = $null
+    $note = ''
+    if ($v -match 'GIGABYTE' -and $p -eq 'B850 GAMING WIFI6') {
+        $url = 'https://www.gigabyte.com/Motherboard/B850-GAMING-WIFI6-rev-1x/support'
+        $note = "Page exacte de ta carte ouverte : onglet Downloads, puis BIOS (version la plus haute) et Driver (Chipset, Audio, LAN, WLAN+BT)."
+    } else {
+        $url = 'https://www.google.com/search?q=' + [uri]::EscapeDataString("$v $p support drivers BIOS")
+        $note = "Recherche Google ouverte pour ta carte : clique sur le résultat du site officiel du fabricant, puis Support, puis Downloads."
     }
     try { [System.Windows.Forms.Clipboard]::SetText($p) } catch {}
     Start-Process $url
-    Show-DriverInfo ("Support ouvert pour : $v $p. Le modèle est copié dans le presse-papiers. BIOS : ne le mets à jour que si nécessaire, et ne coupe jamais le PC pendant l'opération.")
+    Show-DriverInfo ("$v $p. $note BIOS : ne le mets à jour que si nécessaire, et ne coupe jamais le PC pendant l'opération.")
 }
 
 function Save-Report {
