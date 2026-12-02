@@ -1,1 +1,1 @@
-{"version": "2.7.0", "file": "PCUpdateHub.ps1", "sha256": "A86E0B1D974922F3A17C07103F6D8D996E706290D18660ADF6512CAC86D112A6", "notes": "Dossiers + Nettoyage relies : conseils fichier par fichier, selection automatique de ce qui peut etre supprime."}
+{"version": "2.7.1", "file": "PCUpdateHub.ps1", "sha256": "96074378E3DA5589EE62D8896BFD080E9B9A04E4E19B3DDEE3AD5B5D9763C803", "notes": "Les fichiers systeme (desktop.ini...) ne sont plus conseilles a la suppression."}

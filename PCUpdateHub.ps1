@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.7.0'
+$script:AppVersion = '2.7.1'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -1909,6 +1909,7 @@ function Get-FileAdvice($c, [bool]$isDir, [string]$folder, $nameSet) {
     $r = @{ Level = 0; Text = '' }
     try {
         if (Test-BrowseProtected $c.FullName) { $r.Text = 'Important : ne pas toucher'; return $r }
+        if ($c.Name -ieq 'desktop.ini' -or $c.Name -ieq 'thumbs.db' -or (($c.Attributes -band [System.IO.FileAttributes]::System) -ne 0)) { $r.Text = 'Fichier système : ne pas toucher'; return $r }
         $age = ((Get-Date) - $c.LastWriteTime).TotalDays
         $inDl = ($folder -match '\\(Downloads|Téléchargements)(\\|$)')
         $name = [string]$c.Name
