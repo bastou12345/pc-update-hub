@@ -1,1 +1,1 @@
-{"version": "2.8.2", "file": "PCUpdateHub.ps1", "sha256": "7AE5D168A33BD756D423595A48A392F564D73F70EEBE7ABECE66A841DB6A8A1E", "notes": "Correction : l'analyse de l'onglet Mes conseils ne plante plus."}
+{"version": "2.9.0", "file": "PCUpdateHub.ps1", "sha256": "14C0469E22251999D020ED2B1729B5C66928303945C6C34AAA67C02E68782527", "notes": "Mes conseils : analyser tout, selectionner mes conseils, mettre a la corbeille, au meme endroit."}

@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.8.2'
+$script:AppVersion = '2.9.0'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -1479,6 +1479,7 @@ function Format-Size([double]$b) {
     return '0'
 }
 
+$script:CleanSizes = @{}
 $script:CleanItems = @(
     @{ Key = 'tmpuser'; Name = 'Fichiers temporaires de ton compte'; Desc = 'Restes de programmes et d''installations'; Path = $env:TEMP; Age = 1; Mode = 'files'; On = $true },
     @{ Key = 'tmpwin'; Name = 'Fichiers temporaires de Windows'; Desc = 'Brouillons que Windows ne réutilise plus'; Path = (Join-Path $env:windir 'Temp'); Age = 1; Mode = 'files'; On = $true },
@@ -1673,6 +1674,7 @@ function Scan-Clean {
         foreach ($li in $script:CleanList.Items) {
             $ci = $script:CleanItems | Where-Object { $_.Key -eq $li.Tag } | Select-Object -First 1
             $b = Get-CleanBytes $ci
+            $script:CleanSizes[[string]$ci.Key] = $b
             $li.SubItems[1].Text = (Format-Size $b)
             if ($li.Checked) { $sum += $b }
             $script:CleanList.Refresh()
@@ -1995,6 +1997,26 @@ $btnAppsDir.Add_Click({
     if (-not $a) { $script:AppMsg.Text = 'Sélectionne d''abord un programme.'; return }
     if ($a.Root) { try { Start-Process explorer.exe $a.Root } catch {} } else { $script:AppMsg.Text = 'Je n''ai pas trouvé son dossier.' }
 })
+$script:UninstQueue = New-Object System.Collections.Queue
+$script:UninstFromHome = $false
+$script:LeftoverRoots = @()
+
+function Start-Uninstall($a) {
+    try {
+        $script:UninstApp = $a
+        $script:UninstProc = Start-Process -FilePath 'cmd.exe' -ArgumentList ('/c "' + $a.Cmd + '"') -PassThru -WindowStyle Hidden
+        $m = 'Désinstallation de ' + $a.Name + ' en cours... suis la fenêtre du désinstalleur si elle apparaît.'
+        if ($script:UninstQueue.Count -gt 0) { $m += ' (' + $script:UninstQueue.Count + ' autre(s) ensuite)' }
+        $script:AppMsg.Text = $m
+        if ($script:HomeMsg) { $script:HomeMsg.Text = $m }
+        $script:UninstTimer.Start()
+    } catch {
+        $script:UninstProc = $null; $script:UninstApp = $null
+        $script:AppMsg.Text = 'Impossible de lancer la désinstallation de ' + $a.Name + ' : ' + $_.Exception.Message
+        if ($script:UninstQueue.Count -gt 0) { Start-Uninstall ($script:UninstQueue.Dequeue()) }
+    }
+}
+
 $btnAppsDel.Add_Click({
     $a = Get-SelectedApp
     if (-not $a) { $script:AppMsg.Text = 'Sélectionne d''abord un programme dans la liste.'; return }
@@ -2002,12 +2024,8 @@ $btnAppsDel.Add_Click({
     if ($a.Protected) { $script:AppMsg.Text = 'Ce composant est important pour Windows, tes pilotes ou cette appli : je ne propose pas de le supprimer.'; return }
     $q = 'Désinstaller « ' + $a.Name + ' » ?' + "`n`nMon conseil : " + $a.Advice + "`n`nJe lance son désinstalleur officiel. Ensuite je regarde s'il reste un dossier et je te propose de le mettre à la Corbeille. Tes documents personnels ne sont pas touchés."
     if ([System.Windows.Forms.MessageBox]::Show($q, 'Désinstaller', 'YesNo', 'Question') -ne 'Yes') { return }
-    try {
-        $script:UninstApp = $a
-        $script:UninstProc = Start-Process -FilePath 'cmd.exe' -ArgumentList ('/c "' + $a.Cmd + '"') -PassThru -WindowStyle Hidden
-        $script:AppMsg.Text = 'Désinstallation de ' + $a.Name + ' en cours... suis la fenêtre du désinstalleur si elle apparaît.'
-        $script:UninstTimer.Start()
-    } catch { $script:UninstProc = $null; $script:AppMsg.Text = 'Impossible de lancer la désinstallation : ' + $_.Exception.Message }
+    $script:UninstFromHome = $false
+    Start-Uninstall $a
 })
 
 $script:UninstTimer = New-Object System.Windows.Forms.Timer
@@ -2019,21 +2037,46 @@ $script:UninstTimer.Add_Tick({
     $script:UninstProc = $null; $script:UninstApp = $null
     Start-Sleep -Milliseconds 800
     $gone = -not (Test-Path -LiteralPath $a.Key)
-    if (-not $gone) { $script:AppMsg.Text = $a.Name + ' est toujours installé (désinstallation annulée ou refusée).'; return }
-    $msg = $a.Name + ' est désinstallé.'
-    $allowed = @($env:ProgramFiles, ${env:ProgramFiles(x86)}, (Join-Path $env:LOCALAPPDATA 'Programs')) | Where-Object { $_ }
-    $ok = $false
-    if ($a.Root -and (Test-Path -LiteralPath $a.Root)) {
-        foreach ($al in $allowed) { if ($a.Root.StartsWith($al + '\', [StringComparison]::OrdinalIgnoreCase)) { $ok = $true } }
-    }
-    if ($ok) {
-        $q2 = 'Il reste le dossier :' + "`n" + $a.Root + "`n`nLe mettre à la Corbeille pour un nettoyage complet ?"
-        if ([System.Windows.Forms.MessageBox]::Show($q2, 'Nettoyage complet', 'YesNo', 'Question') -eq 'Yes') {
-            try { Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($a.Root, 'OnlyErrorDialogs', 'SendToRecycleBin'); $msg += ' Dossier restant mis à la Corbeille.' } catch {}
+    $msg = $a.Name + ' est toujours installé (désinstallation annulée ou refusée).'
+    if ($gone) {
+        $msg = $a.Name + ' est désinstallé.'
+        $allowed = @($env:ProgramFiles, ${env:ProgramFiles(x86)}, (Join-Path $env:LOCALAPPDATA 'Programs')) | Where-Object { $_ }
+        $ok = $false
+        if ($a.Root -and (Test-Path -LiteralPath $a.Root)) {
+            foreach ($al in $allowed) { if ($a.Root.StartsWith($al + '\', [StringComparison]::OrdinalIgnoreCase)) { $ok = $true } }
+        }
+        if ($ok) {
+            if ($script:UninstFromHome) { $script:LeftoverRoots += $a.Root }
+            else {
+                $q2 = 'Il reste le dossier :' + "`n" + $a.Root + "`n`nLe mettre à la Corbeille pour un nettoyage complet ?"
+                if ([System.Windows.Forms.MessageBox]::Show($q2, 'Nettoyage complet', 'YesNo', 'Question') -eq 'Yes') {
+                    try { Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($a.Root, 'OnlyErrorDialogs', 'SendToRecycleBin'); $msg += ' Dossier restant mis à la Corbeille.' } catch {}
+                }
+            }
         }
     }
-    Scan-Apps
-    $script:AppMsg.Text = $msg + ' ' + $script:AppMsg.Text
+    if ($script:UninstQueue.Count -gt 0) {
+        $script:AppMsg.Text = $msg
+        Start-Uninstall ($script:UninstQueue.Dequeue())
+        return
+    }
+    if ($script:UninstFromHome) {
+        $script:UninstFromHome = $false
+        $left = @($script:LeftoverRoots)
+        $script:LeftoverRoots = @()
+        if ($left.Count -gt 0) {
+            $q3 = 'Il reste ' + $left.Count + ' dossier(s) de programmes désinstallés :' + "`n" + (($left | ForEach-Object { '- ' + $_ }) -join "`n") + "`n`nLes mettre à la Corbeille pour un nettoyage complet ?"
+            if ([System.Windows.Forms.MessageBox]::Show($q3, 'Nettoyage complet', 'YesNo', 'Question') -eq 'Yes') {
+                try { Add-Type -AssemblyName Microsoft.VisualBasic } catch {}
+                foreach ($d in $left) { try { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($d, 'OnlyErrorDialogs', 'SendToRecycleBin') } catch {} }
+            }
+        }
+        Scan-All
+        $script:HomeMsg.Text = 'Désinstallations terminées. ' + $script:HomeMsg.Text
+    } else {
+        Scan-Apps
+        $script:AppMsg.Text = $msg + ' ' + $script:AppMsg.Text
+    }
     try { Refresh-Hardware } catch {}
 })
 
@@ -2111,7 +2154,7 @@ function New-BrButton([string]$text, [int]$w, [int]$x, [int]$y, [bool]$primary =
     return $b
 }
 # les 3 etapes, dans l'ordre : analyser -> selectionner mes conseils -> corbeille (vert)
-function New-StepButton([string]$text, [int]$x, [bool]$green) {
+function New-StepButton($parent, [string]$text, [int]$x, [bool]$green) {
     $b = New-FlatButton $text 270 42 (-not $green)
     $b.Location = New-Object System.Drawing.Point($x, 96)
     if ($green) {
@@ -2120,12 +2163,12 @@ function New-StepButton([string]$text, [int]$x, [bool]$green) {
         $b.FlatAppearance.BorderColor = $script:C.Good
         $b.FlatAppearance.MouseOverBackColor = (Rgb 100 238 180)
     }
-    $pgBr.Controls.Add($b)
+    $parent.Controls.Add($b)
     return $b
 }
-$btnBrScan = New-StepButton '1   Analyser mes dossiers' 34 $false
-$btnBrAdv  = New-StepButton '2   Sélectionner mes conseils' 314 $false
-$btnBrDel  = New-StepButton '3   Mettre à la Corbeille' 594 $true
+$btnBrScan = New-StepButton $pgBr '1   Analyser mes dossiers' 34 $false
+$btnBrAdv  = New-StepButton $pgBr '2   Sélectionner mes conseils' 314 $false
+$btnBrDel  = New-StepButton $pgBr '3   Mettre à la Corbeille' 594 $true
 # raccourcis d'acces (secondaires)
 $btnBrUp   = New-BrButton '↑ Dossier parent' 150 34 150
 $btnBrPc   = New-BrButton 'Ce PC' 90 192 150
@@ -2402,97 +2445,174 @@ $btnBrOpen.Add_Click({
 $pgHome = $script:TabHome
 $script:CleanSum = [double]0
 
-$btnHomeScan = New-FlatButton 'Tout analyser' 180 38 $true
-$btnHomeScan.Location = New-Object System.Drawing.Point(34, 100)
-$pgHome.Controls.Add($btnHomeScan)
-$btnHomeOpen = New-FlatButton 'Ouvrir la ligne choisie' 220 38 $false
-$btnHomeOpen.Location = New-Object System.Drawing.Point(224, 100)
-$pgHome.Controls.Add($btnHomeOpen)
+$btnHomeScan = New-StepButton $pgHome '1   Analyser tout' 34 $false
+$btnHomeAdv  = New-StepButton $pgHome '2   Sélectionner mes conseils' 314 $false
+$btnHomeDel  = New-StepButton $pgHome '3   Mettre à la Corbeille' 594 $true
 
 $script:HomeList = New-Object System.Windows.Forms.ListView
 $script:HomeList.View = 'Details'
+$script:HomeList.CheckBoxes = $true
+$script:HomeList.ShowGroups = $true
 $script:HomeList.FullRowSelect = $true
 $script:HomeList.HideSelection = $false
-$script:HomeList.MultiSelect = $false
 $script:HomeList.BorderStyle = 'None'
 $script:HomeList.BackColor = $script:C.Card
 $script:HomeList.ForeColor = $script:C.Text
-$script:HomeList.Font = New-Object System.Drawing.Font('Segoe UI', 11)
-[void]$script:HomeList.Columns.Add('Ce que je te conseille', 700)
-[void]$script:HomeList.Columns.Add('Place gagnée', 150)
+$script:HomeList.Font = New-Object System.Drawing.Font('Segoe UI', 10.5)
+[void]$script:HomeList.Columns.Add('Ce que je te conseille', 400)
+[void]$script:HomeList.Columns.Add('Place gagnée', 100)
+[void]$script:HomeList.Columns.Add('Pourquoi', 380)
 $script:HomeList.Location = New-Object System.Drawing.Point(34, 152)
-$script:HomeList.Size = New-Object System.Drawing.Size(900, 230)
+$script:HomeList.Size = New-Object System.Drawing.Size(900, 330)
 $script:HomeList.Anchor = 'Top, Left'
 $pgHome.Controls.Add($script:HomeList)
 
 $script:HomeMsg = New-Object System.Windows.Forms.Label
-$script:HomeMsg.Text = 'Clique sur « Tout analyser » : je regarde tes fichiers, tes programmes et tes téléchargements, et je te dis quoi faire.'
+$script:HomeMsg.Text = 'Fais les 3 étapes dans l''ordre : 1 Analyser tout (fichiers, programmes, dossiers), 2 Sélectionner mes conseils, 3 Mettre à la Corbeille. Tu peux cocher ou décocher chaque ligne.'
 $script:HomeMsg.ForeColor = $script:C.Muted
 $script:HomeMsg.Font = New-Object System.Drawing.Font('Segoe UI', 10.5)
-$script:HomeMsg.Location = New-Object System.Drawing.Point(34, 396)
+$script:HomeMsg.Location = New-Object System.Drawing.Point(34, 494)
 $script:HomeMsg.Size = New-Object System.Drawing.Size(900, 80)
 $script:HomeMsg.Anchor = 'Top, Left'
 $pgHome.Controls.Add($script:HomeMsg)
 
-function Add-HomeRow([string]$text, [string]$gain, [string]$key) {
+function Add-HomeItem($group, [string]$text, [double]$size, [string]$advice, [int]$level, $tag) {
     $li = New-Object System.Windows.Forms.ListViewItem($text)
-    [void]$li.SubItems.Add($gain)
-    $li.Tag = $key
-    if ($key) { $li.ForeColor = $script:C.Warn }
+    $sz = ''; if ($size -gt 0) { $sz = Format-Size $size }
+    [void]$li.SubItems.Add($sz)
+    [void]$li.SubItems.Add($advice)
+    $li.Tag = $tag
+    if ($group) { $li.Group = $group }
+    if ($level -eq 1) { $li.ForeColor = $script:C.Warn } elseif ($level -eq 2) { $li.ForeColor = (Rgb 200 170 120) }
     [void]$script:HomeList.Items.Add($li)
 }
 
 function Scan-All {
     $script:Form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
     try {
-        $script:HomeMsg.Text = 'Analyse en cours : fichiers, programmes, téléchargements... ça peut prendre une minute.'
+        $script:HomeMsg.Text = 'Analyse en cours : fichiers, programmes, dossiers... ça peut prendre une minute.'
         $script:HomeMsg.Refresh()
         Scan-Clean
         Scan-Apps
         $dlAll = Get-AnalysisEntries
-        $dl = @($dlAll | Where-Object { $_.Level -eq 1 })
-        $dlSize = [double]0; foreach ($x in $dl) { if ($x.Size -gt 0) { $dlSize += $x.Size } }
-        $l1 = @($script:AppRows | Where-Object { $_.Level -eq 1 })
-        $l2 = @($script:AppRows | Where-Object { $_.Level -eq 2 })
-        $s1 = [double]0; foreach ($r in $l1) { $s1 += $r.Size }
-        $startN = @($script:AppRows | Where-Object { $_.Start }).Count
+        $files = @($dlAll | Where-Object { $_.Level -ge 1 })
 
+        $script:HomeList.BeginUpdate()
         $script:HomeList.Items.Clear()
-        $total = [double]0
-        if ($script:CleanSum -ge 20MB) { Add-HomeRow 'Nettoyer les fichiers inutiles (temporaires, cache Windows, Corbeille)' (Format-Size $script:CleanSum) 'clean'; $total += $script:CleanSum }
-        if ($l1.Count -gt 0) {
-            $names = (($l1 | Select-Object -First 3) | ForEach-Object { $_.Name }) -join ', '
-            Add-HomeRow ("Désinstaller $($l1.Count) programme(s) que tu n'utilises plus : $names") (Format-Size $s1) 'apps'
-            $total += $s1
+        $script:HomeList.Groups.Clear()
+        $gC = New-Object System.Windows.Forms.ListViewGroup('Fichiers inutiles', 'Fichiers inutiles')
+        $gA = New-Object System.Windows.Forms.ListViewGroup('Programmes', 'Programmes')
+        $gF = New-Object System.Windows.Forms.ListViewGroup('Dans tes dossiers', 'Dans tes dossiers')
+        [void]$script:HomeList.Groups.Add($gC); [void]$script:HomeList.Groups.Add($gA); [void]$script:HomeList.Groups.Add($gF)
+
+        $nC = 0; $nA = 0; $nF = 0
+        foreach ($ci in $script:CleanItems) {
+            if (-not $ci.On) { continue }
+            $b = [double]0
+            if ($script:CleanSizes.ContainsKey($ci.Key)) { $b = [double]$script:CleanSizes[$ci.Key] }
+            if ($b -lt 1MB) { continue }
+            Add-HomeItem $gC $ci.Name $b $ci.Desc 1 ([pscustomobject]@{ Kind = 'clean'; Item = $ci; Size = $b; Level = 1 })
+            $nC++
         }
-        if ($l2.Count -gt 0) { Add-HomeRow ("Vérifier $($l2.Count) programme(s) rarement utilisés ou sans trace d'usage") '' 'apps' }
-        if ($dl.Count -gt 0) {
-            Add-HomeRow ("Supprimer $($dl.Count) fichier(s) ou dossier(s) inutiles dans tes dossiers (installeurs déjà installés, doublons...)") (Format-Size $dlSize) 'folders'
-            $total += $dlSize
+        foreach ($r in $script:AppRows) {
+            if ($r.Level -lt 1 -or $r.Protected) { continue }
+            Add-HomeItem $gA $r.Name $r.Size $r.Advice $r.Level ([pscustomobject]@{ Kind = 'app'; Item = $r; Size = [double]$r.Size; Level = $r.Level })
+            $nA++
         }
-        if ($startN -gt 8) { Add-HomeRow ("Vérifier les $startN programmes qui démarrent avec Windows (ça ralentit le démarrage)") '' 'startup' }
-        if ($script:HomeList.Items.Count -eq 0) { Add-HomeRow 'Rien à faire pour l''instant : ton PC est bien tenu.' '' '' }
+        foreach ($x in $files) {
+            $sz = [double]0; if ($x.Size -gt 0) { $sz = [double]$x.Size }
+            Add-HomeItem $gF $x.Name $sz $x.Advice $x.Level ([pscustomobject]@{ Kind = 'file'; Item = $x; Size = $sz; Level = $x.Level })
+            $nF++
+        }
+        $gC.Header = "Fichiers inutiles ($nC)"; $gA.Header = "Programmes à désinstaller ou vérifier ($nA)"; $gF.Header = "Dans tes dossiers ($nF)"
+        if ($script:HomeList.Items.Count -eq 0) {
+            $li = New-Object System.Windows.Forms.ListViewItem('Rien à faire pour l''instant : ton PC est bien tenu.')
+            [void]$script:HomeList.Items.Add($li)
+        }
+        $script:HomeList.EndUpdate()
         Fit-LastColumn $script:HomeList
-        if ($total -gt 0) { $script:HomeMsg.Text = 'Au total, tu peux récupérer environ ' + (Format-Size $total) + '. Choisis une ligne puis clique sur « Ouvrir la ligne choisie » (ou double-clique) : je te montre exactement quoi supprimer.' }
-        else { $script:HomeMsg.Text = 'Analyse terminée.' }
+
+        $tot = [double]0; $n1 = 0
+        foreach ($li in $script:HomeList.Items) { if ($li.Tag -and $li.Tag.Level -eq 1) { $tot += $li.Tag.Size; $n1++ } }
+        $startN = @($script:AppRows | Where-Object { $_.Start }).Count
+        if ($n1 -gt 0) { $t = "$n1 conseil(s) à appliquer, environ " + (Format-Size $tot) + ' à récupérer. Étape suivante : « 2 Sélectionner mes conseils ». Les lignes en beige sont à vérifier : coche-les toi-même si tu veux.' }
+        else { $t = 'Analyse terminée : rien d''urgent à supprimer.' }
+        if ($startN -gt 8) { $t += " Astuce : $startN programmes démarrent avec Windows, vérifie-les dans Paramètres Windows > Applications > Démarrage." }
+        $script:HomeMsg.Text = $t
     } catch {
+        try { $script:HomeList.EndUpdate() } catch {}
         $script:HomeMsg.Text = 'L''analyse a rencontré un problème : ' + $_.Exception.Message
     } finally { $script:Form.Cursor = [System.Windows.Forms.Cursors]::Default }
 }
 
-function Open-HomeRow {
-    if ($script:HomeList.SelectedItems.Count -eq 0) { $script:HomeMsg.Text = 'Choisis d''abord une ligne.'; return }
-    $k = [string]$script:HomeList.SelectedItems[0].Tag
-    switch ($k) {
-        'clean' { Show-CleanTab 'clean' }
-        'apps' { $script:AppShowAll = $false; Show-CleanTab 'apps'; Show-Apps }
-        'folders' { Show-CleanTab 'folders'; $script:BrowseLoaded = $true; Analyse-Folders; Select-Recommended }
-        'startup' { try { Start-Process 'ms-settings:startupapps' } catch {} }
+function Select-HomeAdvice {
+    $n = 0; $tot = [double]0
+    foreach ($li in $script:HomeList.Items) {
+        if ($li.Tag -and $li.Tag.Level -eq 1) { $li.Checked = $true; $n++; $tot += $li.Tag.Size } else { $li.Checked = $false }
     }
+    if ($n -eq 0) { $script:HomeMsg.Text = 'Je n''ai rien à te conseiller. Clique d''abord sur « 1 Analyser tout ».' }
+    else { $script:HomeMsg.Text = "$n ligne(s) cochée(s), environ " + (Format-Size $tot) + '. Décoche ce que tu veux garder, puis clique sur « 3 Mettre à la Corbeille ».' }
 }
+
+function Invoke-HomeApply {
+    $items = @($script:HomeList.CheckedItems | ForEach-Object { $_.Tag } | Where-Object { $_ })
+    if ($items.Count -eq 0) { $script:HomeMsg.Text = 'Coche au moins une ligne (ou clique sur « 2 Sélectionner mes conseils »).'; return }
+    $cl = @($items | Where-Object { $_.Kind -eq 'clean' })
+    $fi = @($items | Where-Object { $_.Kind -eq 'file' })
+    $ap = @($items | Where-Object { $_.Kind -eq 'app' })
+    $q = 'Voici ce que je vais faire :'
+    if ($cl.Count -gt 0) { $q += "`n- Nettoyer $($cl.Count) type(s) de fichiers inutiles (supprimés pour de bon, sans danger)" }
+    if ($fi.Count -gt 0) { $q += "`n- Mettre $($fi.Count) fichier(s) ou dossier(s) à la Corbeille (récupérables)" }
+    if ($ap.Count -gt 0) { $q += "`n- Désinstaller $($ap.Count) programme(s), un par un, avec leur désinstalleur officiel (pas de Corbeille pour ceux-là)" }
+    $q += "`n`nContinuer ?"
+    if ([System.Windows.Forms.MessageBox]::Show($q, 'Mettre à la Corbeille', 'YesNo', 'Question') -ne 'Yes') { return }
+    $script:Form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
+    $freed = [double]0; $okF = 0
+    try {
+        # 1. nettoyages (la Corbeille est videe AVANT d'y mettre tes fichiers : ils restent donc recuperables)
+        foreach ($c in $cl) {
+            $script:HomeMsg.Text = 'Nettoyage : ' + $c.Item.Name + '...'
+            $script:HomeMsg.Refresh()
+            $before = Get-CleanBytes $c.Item
+            Invoke-Clean $c.Item
+            $after = Get-CleanBytes $c.Item
+            $freed += [Math]::Max(0, $before - $after)
+        }
+        # 2. fichiers et dossiers -> Corbeille
+        if ($fi.Count -gt 0) { Add-Type -AssemblyName Microsoft.VisualBasic }
+        foreach ($f in $fi) {
+            $p = [string]$f.Item.Path
+            if (Test-BrowseProtected $p) { continue }
+            $script:HomeMsg.Text = 'Corbeille : ' + (Split-Path -Leaf $p) + '...'
+            $script:HomeMsg.Refresh()
+            try {
+                if (Test-Path -LiteralPath $p -PathType Container) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p, 'OnlyErrorDialogs', 'SendToRecycleBin') }
+                else { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, 'OnlyErrorDialogs', 'SendToRecycleBin') }
+                $okF++
+                if ($f.Size -gt 0) { $freed += $f.Size }
+            } catch {}
+        }
+        Set-Status 'Nettoyage terminé' ('Environ ' + (Format-Size $freed) + ' libérés.')
+        # 3. programmes : un par un
+        if ($ap.Count -gt 0) {
+            $script:UninstQueue = New-Object System.Collections.Queue
+            foreach ($a in $ap) { if (-not $a.Item.Protected) { $script:UninstQueue.Enqueue($a.Item) } }
+            $script:LeftoverRoots = @()
+            $script:UninstFromHome = $true
+            if ($script:UninstQueue.Count -gt 0 -and -not $script:UninstProc) { Start-Uninstall ($script:UninstQueue.Dequeue()) }
+        } else {
+            Scan-All
+            $script:HomeMsg.Text = "Terminé : environ $(Format-Size $freed) libérés. " + $script:HomeMsg.Text
+            try { Refresh-Hardware } catch {}
+        }
+    } catch {
+        $script:HomeMsg.Text = 'Un problème est survenu : ' + $_.Exception.Message
+    } finally { $script:Form.Cursor = [System.Windows.Forms.Cursors]::Default }
+}
+
 $btnHomeScan.Add_Click({ Scan-All })
-$btnHomeOpen.Add_Click({ Open-HomeRow })
-$script:HomeList.Add_DoubleClick({ Open-HomeRow })
+$btnHomeAdv.Add_Click({ Select-HomeAdvice })
+$btnHomeDel.Add_Click({ Invoke-HomeApply })
 
 Show-CleanTab 'home'
 
