@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.2.0'
+$script:AppVersion = '2.2.1'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -730,7 +730,12 @@ function Handle-NetTick {
             $bgArg = ' -Relaunch'
             if (-not $script:Form.Visible) { $bgArg += ' -Background' }
             $script:Quitting = $true
-            Start-Process powershell -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $script:ScriptPath + '"' + $bgArg) -WindowStyle Hidden
+            $exe = Get-LauncherExe
+            if ($exe) {
+                Start-Process -FilePath $exe -ArgumentList $bgArg.Trim() -WindowStyle Hidden
+            } else {
+                Start-Process powershell -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $script:ScriptPath + '"' + $bgArg) -WindowStyle Hidden
+            }
             $script:Form.Close()
         }
         return
@@ -1460,6 +1465,14 @@ $btnReport.Location = New-Object System.Drawing.Point(184, 100)
 $btnReport.Add_Click({ Save-Report })
 $pgHw.Controls.Add($btnReport)
 
+function Get-LauncherExe {
+    try {
+        $x = Join-Path (Split-Path -Parent $script:ScriptPath) 'PC Update Hub.exe'
+        if (Test-Path $x) { return $x }
+    } catch {}
+    return $null
+}
+
 function Test-Autostart {
     try { return [bool](Get-ScheduledTask -TaskName 'PC Update Hub' -ErrorAction SilentlyContinue) } catch { return $false }
 }
@@ -1468,7 +1481,12 @@ function Set-Autostart([bool]$on) {
     try {
         if ($on) {
             $user = $env:USERDOMAIN + '\' + $env:USERNAME
-            $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $script:ScriptPath + '" -Background')
+            $exe = Get-LauncherExe
+            if ($exe) {
+                $action = New-ScheduledTaskAction -Execute $exe -Argument '-Background'
+            } else {
+                $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $script:ScriptPath + '" -Background')
+            }
             $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
             $trigger.Delay = 'PT30S'
             $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
@@ -1800,6 +1818,7 @@ $script:FirstTimer.Add_Tick({
             }
         }
     }
+    if (Test-Autostart) { [void](Set-Autostart $true) }
     $script:NextCycle = (Get-Date).AddYears(1)
     Start-BackgroundCycle
 })

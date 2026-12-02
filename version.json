@@ -1,6 +1,6 @@
 {
-  "version": "2.2.0",
+  "version": "2.2.1",
   "file": "PCUpdateHub.ps1",
-  "sha256": "5F10296E96470F0C0C9B76E3A3DD8E9C8C322DAFF46C523A54232049C5369A6F",
-  "notes": "Conseils par pilote, pastille numérotée, surveillance automatique en arrière-plan, textes plus clairs."
+  "sha256": "44B386DD8C77CE30080F51748DE3F7EB047F5C2B8A8934698198C51C44C1EFAC",
+  "notes": "Lancement sans fenêtre PowerShell avec l'exe, démarrage automatique via l'exe."
 }
