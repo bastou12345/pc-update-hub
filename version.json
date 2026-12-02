@@ -1,6 +1,6 @@
 {
-  "version": "2.2.2",
+  "version": "2.2.3",
   "file": "PCUpdateHub.ps1",
-  "sha256": "0DF5EBA5E73976D03E7023F434BC975D7BD449B9EB1D33486DDADE4A1EF00FDE",
-  "notes": "Mise en page adaptative : les cases passent à la ligne et la page défile au lieu d'être coupées."
+  "sha256": "6D9B6B0176C1243D4F67D5C9B6FAEDE58B17F26756F773AE7B88557D33E433B4",
+  "notes": "Barre de titre et barres de défilement sombres, plus de contours blancs."
 }

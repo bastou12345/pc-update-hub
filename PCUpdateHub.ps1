@@ -5,12 +5,15 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.2.2'
+$script:AppVersion = '2.2.3'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
 
 # --- Nettete sur ecrans haute resolution (avant toute fenetre) ---
+try {
+    Add-Type -Namespace Win32 -Name Dwm -MemberDefinition '[DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int size); [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] public static extern int SetWindowTheme(IntPtr hwnd, string app, string idlist);'
+} catch {}
 try {
     Add-Type -Namespace Win32 -Name Native -MemberDefinition '[DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr hIcon);'
 } catch {}
@@ -1646,6 +1649,28 @@ function Set-CardsWidth($flow, [int]$total, [int]$minW) {
     foreach ($c in $flow.Controls) { $c.Width = $cw }
 }
 
+function Set-DarkChrome {
+    try {
+        $h = $script:Form.Handle
+        $v = 1
+        [void][Win32.Dwm]::DwmSetWindowAttribute($h, 20, [ref]$v, 4)
+        $v = 1
+        [void][Win32.Dwm]::DwmSetWindowAttribute($h, 19, [ref]$v, 4)
+        $cap = (22 * 65536) + (15 * 256) + 14
+        [void][Win32.Dwm]::DwmSetWindowAttribute($h, 35, [ref]$cap, 4)
+        [void][Win32.Dwm]::DwmSetWindowAttribute($h, 34, [ref]$cap, 4)
+        $txt = (250 * 65536) + (240 * 256) + 236
+        [void][Win32.Dwm]::DwmSetWindowAttribute($h, 36, [ref]$txt, 4)
+    } catch {}
+    try {
+        $targets = @($script:ListView, $script:LogBox, $script:HwBox, $script:Content)
+        foreach ($k in $script:Pages.Keys) { $targets += $script:Pages[$k] }
+        foreach ($c in $targets) {
+            if ($c) { [void][Win32.Dwm]::SetWindowTheme($c.Handle, 'DarkMode_Explorer', $null) }
+        }
+    } catch {}
+}
+
 function Update-Layout {
     if (-not $script:Content) { return }
     $w = [Math]::Max(560, $script:Content.ClientSize.Width - 68 - [System.Windows.Forms.SystemInformation]::VerticalScrollBarWidth)
@@ -1862,6 +1887,7 @@ $script:FirstTimer.Add_Tick({
 #  DEMARRAGE
 # ============================================================
 $script:Form.Add_Shown({
+    Set-DarkChrome
     Update-Layout
     if ($script:Bg) {
         $script:Form.Hide()
