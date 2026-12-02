@@ -1,0 +1,6 @@
+{
+  "version": "2.0.0",
+  "file": "PCUpdateHub.ps1",
+  "sha256": "09B85CD6CD62D8334B6018B8C8A8911054D7637908972EE49A80498BBCF82F18",
+  "notes": "Nouvelle interface avec menu latéral, bandeau RGB et mise à jour automatique."
+}
