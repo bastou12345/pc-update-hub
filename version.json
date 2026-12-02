@@ -1,6 +1,1 @@
-{
-  "version": "2.2.4",
-  "file": "PCUpdateHub.ps1",
-  "sha256": "09259FB89911C21AFD15D8FD58623BCC30602A0348A56701412D45BBBBE7E704",
-  "notes": "Vérification de mise à jour à chaque réouverture depuis l'icône ou l'exe."
-}
+{"version": "2.3.0", "file": "PCUpdateHub.ps1", "sha256": "13CA4230245AF64D77A735CFF0A1E6DB6FB56A072F9B964CCB03376AA9AC01AA", "notes": "Place restante sur chaque disque, appli plus legere (animation a la demande, priorite basse et memoire rendue en arriere-plan)."}

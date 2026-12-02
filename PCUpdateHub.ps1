@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.2.4'
+$script:AppVersion = '2.3.0'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -16,6 +16,9 @@ try {
 } catch {}
 try {
     Add-Type -Namespace Win32 -Name Native -MemberDefinition '[DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr hIcon);'
+} catch {}
+try {
+    Add-Type -Namespace Win32 -Name Mem -MemberDefinition '[DllImport("psapi.dll")] public static extern bool EmptyWorkingSet(IntPtr hProcess);'
 } catch {}
 try {
     Add-Type -Namespace Win32 -Name Dpi -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'
@@ -212,7 +215,7 @@ $script:GpuList = @()
 function Get-HardwareInfo {
     $hw = [pscustomobject]@{
         Windows = ''; Processeur = ''; Coeurs = ''; CarteMere = ''; BIOS = ''
-        Graphique = @(); Memoire = ''; Stockage = @()
+        Graphique = @(); Memoire = ''; Stockage = @(); Espace = @(); EspaceCourt = ''
     }
     $script:GpuList = @()
 
@@ -273,6 +276,20 @@ function Get-HardwareInfo {
         $hw.Stockage = $disks
     } catch {}
 
+    try {
+        $vols = @(); $short = @()
+        foreach ($v in (Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3')) {
+            if (-not $v.Size) { continue }
+            $totGo = [math]::Round($v.Size / 1GB)
+            $libGo = [math]::Round($v.FreeSpace / 1GB)
+            $pct = [math]::Round(100 * $v.FreeSpace / $v.Size)
+            $vols += ("{0} {1} Go libres sur {2} Go ({3} %)" -f $v.DeviceID, $libGo, $totGo, $pct)
+            $short += ("{0} {1} Go libres sur {2}" -f $v.DeviceID, $libGo, $totGo)
+        }
+        $hw.Espace = $vols
+        $hw.EspaceCourt = ($short -join ' · ')
+    } catch {}
+
     return $hw
 }
 
@@ -287,6 +304,7 @@ function Format-HardwareText($hw) {
     foreach ($g in $hw.Graphique) { $L.Add(('{0,-17}: {1}' -f 'Carte graphique', $g)) }
     $L.Add(('{0,-17}: {1}' -f 'Mémoire', $hw.Memoire))
     foreach ($d in $hw.Stockage) { $L.Add(('{0,-17}: {1}' -f 'Stockage', $d)) }
+    foreach ($v in $hw.Espace) { $L.Add(('{0,-17}: {1}' -f 'Place restante', $v)) }
     return ($L -join "`r`n")
 }
 
@@ -489,6 +507,10 @@ function Set-ItemStatus([string]$id, [string]$text) {
     }
 }
 
+function Start-Anim {
+    try { if ($script:AnimTimer -and -not $script:AnimTimer.Enabled) { $script:AnimTimer.Start() } } catch {}
+}
+
 function Add-Job([string]$title, [string]$wingetArgs, [string]$kind, [string]$id = '', [string]$name = '') {
     $script:Queue.Enqueue(@{ Title = $title; Args = $wingetArgs; Kind = $kind; Id = $id; Name = $name; File = $null; Proc = $null })
 }
@@ -512,6 +534,7 @@ function Start-Queue {
     $script:Progress = 0
     $script:Indeter = ($script:JobsTotal -le 1)
     $script:Busy = $true
+    Start-Anim
     $script:StatusColor = $script:C.Good
     Set-ActionsEnabled $false
     $script:JobTimer.Start()
@@ -675,6 +698,7 @@ function Start-AppDownload {
     $info = $script:UpdateInfo
     $script:AppState = 'downloading'
     $script:AppBusy = $true
+    Start-Anim
     $script:Indeter = $true
     $script:Progress = 0
     if ($script:BtnApp) { $script:BtnApp.Visible = $false }
@@ -1027,7 +1051,7 @@ function Update-Dashboard {
     Set-CardValue $script:TileGpu (($hw.Graphique | ForEach-Object { ($_ -split ' - pilote ')[0] }) -join "`n") ''
     Set-CardValue $script:TileRam $hw.Memoire ''
     Set-CardValue $script:TileBoard $hw.CarteMere $hw.BIOS
-    Set-CardValue $script:TileDisk (($hw.Stockage | ForEach-Object { ($_ -split ' - ')[0] + ' - ' + ($_ -split ' - ')[1] }) -join "`n") ''
+    Set-CardValue $script:TileDisk (($hw.Stockage | ForEach-Object { ($_ -split ' - ')[0] + ' - ' + ($_ -split ' - ')[1] }) -join "`n") $hw.EspaceCourt
     Set-CardValue $script:TileOs $hw.Windows ''
     if ($script:HwBox) { $script:HwBox.Text = (Format-HardwareText $hw) }
 }
@@ -1786,7 +1810,25 @@ function Update-Badge {
     $script:LastNotified = $n
 }
 
+# --- sobriete : priorite basse + memoire rendue quand la fenetre est cachee ---
+$script:LastTrim = Get-Date
+function Set-LowProfile([bool]$low) {
+    try {
+        $p = [System.Diagnostics.Process]::GetCurrentProcess()
+        if ($low) { $p.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal } else { $p.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Normal }
+    } catch {}
+}
+function Trim-Memory {
+    try {
+        [GC]::Collect(); [GC]::WaitForPendingFinalizers(); [GC]::Collect()
+        $p = [System.Diagnostics.Process]::GetCurrentProcess()
+        [void][Win32.Mem]::EmptyWorkingSet($p.Handle)
+        $script:LastTrim = Get-Date
+    } catch {}
+}
+
 function Show-MainWindow {
+    Set-LowProfile $false
     $script:Form.ShowInTaskbar = $true
     $script:Form.Opacity = 1
     $script:Form.Show()
@@ -1849,20 +1891,25 @@ $script:AnimTimer = New-Object System.Windows.Forms.Timer
 $script:AnimTimer.Interval = 33
 $script:AnimTimer.Add_Tick({
     if ($script:Busy -or $script:AppBusy) {
-        $script:Phase = [single](($script:Phase + 8) % [Math]::Max(100, $script:Banner.Width))
+        if ($script:Form.Visible -and $script:Form.WindowState -ne 'Minimized') {
+            $script:Phase = [single](($script:Phase + 8) % [Math]::Max(100, $script:Banner.Width))
+            $script:Banner.Invalidate()
+        }
+    } else {
+        $script:AnimTimer.Stop()
         $script:Banner.Invalidate()
     }
 })
-$script:AnimTimer.Start()
 
 $script:CycleTimer = New-Object System.Windows.Forms.Timer
-$script:CycleTimer.Interval = 1000
+$script:CycleTimer.Interval = 2000
 $script:CycleTimer.Add_Tick({
     if ($script:ShowEvent -and $script:ShowEvent.WaitOne(0)) {
         Show-MainWindow
         if ($script:AppState -eq 'idle' -and -not $script:Busy) { Start-AppCheck $false }
     }
     if ((Get-Date) -ge $script:NextCycle) { Start-BackgroundCycle }
+    if (-not $script:Form.Visible -and -not $script:Busy -and -not $script:AppBusy -and ((Get-Date) - $script:LastTrim).TotalMinutes -ge 3) { Trim-Memory }
 })
 
 $script:FirstTimer = New-Object System.Windows.Forms.Timer
@@ -1893,6 +1940,7 @@ $script:Form.Add_Shown({
     Set-DarkChrome
     Update-Layout
     if ($script:Bg) {
+        Set-LowProfile $true
         $script:Form.Hide()
         $script:Form.Opacity = 1
         $script:Form.ShowInTaskbar = $true
@@ -1914,6 +1962,8 @@ $script:Form.Add_FormClosing({
     if (-not $script:Quitting -and $script:Settings.RunInBackground -and $e.CloseReason -eq [System.Windows.Forms.CloseReason]::UserClosing) {
         $e.Cancel = $true
         $script:Form.Hide()
+        Set-LowProfile $true
+        Trim-Memory
         if (-not $script:HintShown) {
             $script:HintShown = $true
             try { $script:Tray.ShowBalloonTip(5000, 'PC Update Hub', 'Je reste actif près de l''horloge et je te préviens des mises à jour. Clic droit sur l''icône pour quitter.', [System.Windows.Forms.ToolTipIcon]::Info) } catch {}
