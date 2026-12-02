@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.8.1'
+$script:AppVersion = '2.8.2'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -2449,7 +2449,8 @@ function Scan-All {
         $script:HomeMsg.Refresh()
         Scan-Clean
         Scan-Apps
-        $dl = @(Get-AnalysisEntries | Where-Object { $_.Level -eq 1 })
+        $dlAll = Get-AnalysisEntries
+        $dl = @($dlAll | Where-Object { $_.Level -eq 1 })
         $dlSize = [double]0; foreach ($x in $dl) { if ($x.Size -gt 0) { $dlSize += $x.Size } }
         $l1 = @($script:AppRows | Where-Object { $_.Level -eq 1 })
         $l2 = @($script:AppRows | Where-Object { $_.Level -eq 2 })
@@ -2474,6 +2475,8 @@ function Scan-All {
         Fit-LastColumn $script:HomeList
         if ($total -gt 0) { $script:HomeMsg.Text = 'Au total, tu peux récupérer environ ' + (Format-Size $total) + '. Choisis une ligne puis clique sur « Ouvrir la ligne choisie » (ou double-clique) : je te montre exactement quoi supprimer.' }
         else { $script:HomeMsg.Text = 'Analyse terminée.' }
+    } catch {
+        $script:HomeMsg.Text = 'L''analyse a rencontré un problème : ' + $_.Exception.Message
     } finally { $script:Form.Cursor = [System.Windows.Forms.Cursors]::Default }
 }
 

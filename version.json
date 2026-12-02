@@ -1,1 +1,1 @@
-{"version": "2.8.1", "file": "PCUpdateHub.ps1", "sha256": "B828435D3F18FAAD6ED7F963A9788114392B6D50D4404582DA8C4C292476E99E", "notes": "Mes dossiers : 3 etapes claires (Analyser, Selectionner mes conseils, Corbeille en vert)."}
+{"version": "2.8.2", "file": "PCUpdateHub.ps1", "sha256": "7AE5D168A33BD756D423595A48A392F564D73F70EEBE7ABECE66A841DB6A8A1E", "notes": "Correction : l'analyse de l'onglet Mes conseils ne plante plus."}
