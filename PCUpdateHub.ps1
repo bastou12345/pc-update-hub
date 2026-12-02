@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.3.0'
+$script:AppVersion = '2.4.0'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -1471,6 +1471,189 @@ $script:DriverMsg.Size = New-Object System.Drawing.Size(860, 48)
 $script:DriverMsg.Anchor = 'Top, Left'
 $pgDrv.Controls.Add($script:DriverMsg)
 
+# ---------- Page : Nettoyage ----------
+function Format-Size([double]$b) {
+    if ($b -ge 1GB) { return ('{0:N1} Go' -f ($b / 1GB)) }
+    if ($b -ge 1MB) { return ('{0:N0} Mo' -f ($b / 1MB)) }
+    if ($b -gt 0) { return ('{0:N0} Ko' -f [Math]::Max(1, $b / 1KB)) }
+    return '0'
+}
+
+$script:CleanItems = @(
+    @{ Key = 'tmpuser'; Name = 'Fichiers temporaires de ton compte'; Desc = 'Restes de programmes et d''installations'; Path = $env:TEMP; Age = 1; Mode = 'files'; On = $true },
+    @{ Key = 'tmpwin'; Name = 'Fichiers temporaires de Windows'; Desc = 'Brouillons que Windows ne réutilise plus'; Path = (Join-Path $env:windir 'Temp'); Age = 1; Mode = 'files'; On = $true },
+    @{ Key = 'thumbs'; Name = 'Aperçus d''images en cache'; Desc = 'Windows les recrée tout seul'; Path = (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\Explorer'); Filter = 'thumbcache_*.db'; Age = 0; Mode = 'files'; On = $true },
+    @{ Key = 'wu'; Name = 'Anciens fichiers de mise à jour Windows'; Desc = 'Déjà installés, ils ne servent plus'; Path = (Join-Path $env:windir 'SoftwareDistribution\Download'); Age = 0; Mode = 'wu'; On = $true },
+    @{ Key = 'wer'; Name = 'Rapports de plantage'; Desc = 'Anciens rapports d''erreurs envoyés à Microsoft'; Path = (Join-Path $env:ProgramData 'Microsoft\Windows\WER'); Age = 0; Mode = 'files'; On = $true },
+    @{ Key = 'bin'; Name = 'Corbeille'; Desc = 'Ce que tu as déjà supprimé'; Path = ''; Age = 0; Mode = 'bin'; On = $true },
+    @{ Key = 'dl'; Name = 'Vieux téléchargements (plus de 90 jours)'; Desc = 'Envoyés dans la Corbeille, tu peux les récupérer'; Path = (Join-Path $env:USERPROFILE 'Downloads'); Age = 90; Mode = 'recycle'; On = $false }
+)
+
+function Get-ItemBytes($p) {
+    try {
+        if ($p.PSIsContainer) {
+            $m = Get-ChildItem -LiteralPath $p.FullName -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum
+            return [double]$m.Sum
+        }
+        return [double]$p.Length
+    } catch { return 0 }
+}
+
+function Get-CleanBytes($it) {
+    $total = [double]0
+    try {
+        if ($it.Mode -eq 'bin') {
+            $root = Join-Path $env:SystemDrive '$Recycle.Bin'
+            $m = Get-ChildItem -LiteralPath $root -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum
+            return [double]$m.Sum
+        }
+        if (-not (Test-Path -LiteralPath $it.Path)) { return 0 }
+        $cut = (Get-Date).AddDays(-[double]$it.Age)
+        if ($it.Mode -eq 'recycle') {
+            foreach ($c in (Get-ChildItem -LiteralPath $it.Path -Force -ErrorAction SilentlyContinue)) {
+                if ($c.LastWriteTime -lt $cut) { $total += (Get-ItemBytes $c) }
+            }
+            return $total
+        }
+        $args2 = @{ LiteralPath = $it.Path; Recurse = $true; Force = $true; File = $true; ErrorAction = 'SilentlyContinue' }
+        if ($it.Filter) { $args2.Filter = $it.Filter }
+        $m = Get-ChildItem @args2 | Where-Object { $_.LastWriteTime -lt $cut } | Measure-Object Length -Sum
+        return [double]$m.Sum
+    } catch { return 0 }
+}
+
+function Invoke-Clean($it) {
+    try {
+        switch ($it.Mode) {
+            'bin' { Clear-RecycleBin -Force -ErrorAction SilentlyContinue }
+            'recycle' {
+                Add-Type -AssemblyName Microsoft.VisualBasic
+                $cut = (Get-Date).AddDays(-[double]$it.Age)
+                foreach ($c in (Get-ChildItem -LiteralPath $it.Path -Force -ErrorAction SilentlyContinue)) {
+                    if ($c.LastWriteTime -ge $cut) { continue }
+                    try {
+                        if ($c.PSIsContainer) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($c.FullName, 'OnlyErrorDialogs', 'SendToRecycleBin') }
+                        else { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($c.FullName, 'OnlyErrorDialogs', 'SendToRecycleBin') }
+                    } catch {}
+                }
+            }
+            'wu' {
+                $svc = Get-Service wuauserv -ErrorAction SilentlyContinue
+                $was = ($svc -and $svc.Status -eq 'Running')
+                if ($was) { Stop-Service wuauserv -Force -ErrorAction SilentlyContinue }
+                Get-ChildItem -LiteralPath $it.Path -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+                if ($was) { Start-Service wuauserv -ErrorAction SilentlyContinue }
+            }
+            default {
+                if (Test-Path -LiteralPath $it.Path) {
+                    $cut = (Get-Date).AddDays(-[double]$it.Age)
+                    $args2 = @{ LiteralPath = $it.Path; Recurse = $true; Force = $true; File = $true; ErrorAction = 'SilentlyContinue' }
+                    if ($it.Filter) { $args2.Filter = $it.Filter }
+                    Get-ChildItem @args2 | Where-Object { $_.LastWriteTime -lt $cut } | Remove-Item -Force -ErrorAction SilentlyContinue
+                    if (-not $it.Filter) {
+                        Get-ChildItem -LiteralPath $it.Path -Recurse -Force -Directory -ErrorAction SilentlyContinue |
+                            Sort-Object { $_.FullName.Length } -Descending |
+                            Where-Object { -not (Get-ChildItem -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue) } |
+                            Remove-Item -Force -ErrorAction SilentlyContinue
+                    }
+                }
+            }
+        }
+    } catch {}
+}
+
+$pgClean = New-Page 'clean'
+New-Heading $pgClean 'Nettoyage' 'Libère de la place en supprimant ce qui ne sert plus. Rien d''important n''est touché.'
+
+$btnCleanScan = New-FlatButton 'Analyser' 140 38 $false
+$btnCleanScan.Location = New-Object System.Drawing.Point(34, 100)
+$pgClean.Controls.Add($btnCleanScan)
+$btnCleanGo = New-FlatButton 'Nettoyer la sélection' 240 38 $true
+$btnCleanGo.Location = New-Object System.Drawing.Point(184, 100)
+$pgClean.Controls.Add($btnCleanGo)
+$btnCleanDl = New-FlatButton 'Voir mes téléchargements' 240 38 $false
+$btnCleanDl.Location = New-Object System.Drawing.Point(434, 100)
+$btnCleanDl.Add_Click({ try { Start-Process explorer.exe (Join-Path $env:USERPROFILE 'Downloads') } catch {} })
+$pgClean.Controls.Add($btnCleanDl)
+
+$script:CleanList = New-Object System.Windows.Forms.ListView
+$script:CleanList.View = 'Details'
+$script:CleanList.CheckBoxes = $true
+$script:CleanList.FullRowSelect = $true
+$script:CleanList.GridLines = $false
+$script:CleanList.BorderStyle = 'None'
+$script:CleanList.BackColor = $script:C.Card
+$script:CleanList.ForeColor = $script:C.Text
+$script:CleanList.Font = New-Object System.Drawing.Font('Segoe UI', 10.5)
+[void]$script:CleanList.Columns.Add('Ce qu''on peut nettoyer', 340)
+[void]$script:CleanList.Columns.Add('Place gagnée', 120)
+[void]$script:CleanList.Columns.Add('Pourquoi c''est sans risque', 400)
+$script:CleanList.Location = New-Object System.Drawing.Point(34, 152)
+$script:CleanList.Size = New-Object System.Drawing.Size(900, 250)
+$script:CleanList.Anchor = 'Top, Left'
+$pgClean.Controls.Add($script:CleanList)
+foreach ($ci in $script:CleanItems) {
+    $li = New-Object System.Windows.Forms.ListViewItem($ci.Name)
+    [void]$li.SubItems.Add('...')
+    [void]$li.SubItems.Add($ci.Desc)
+    $li.Tag = $ci.Key
+    $li.Checked = [bool]$ci.On
+    [void]$script:CleanList.Items.Add($li)
+}
+
+$script:CleanMsg = New-Object System.Windows.Forms.Label
+$script:CleanMsg.Text = 'Clique sur Analyser pour voir la place que tu peux récupérer.'
+$script:CleanMsg.ForeColor = $script:C.Muted
+$script:CleanMsg.Font = New-Object System.Drawing.Font('Segoe UI', 10.5)
+$script:CleanMsg.Location = New-Object System.Drawing.Point(34, 416)
+$script:CleanMsg.Size = New-Object System.Drawing.Size(900, 60)
+$script:CleanMsg.Anchor = 'Top, Left'
+$pgClean.Controls.Add($script:CleanMsg)
+
+function Scan-Clean {
+    $script:Form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
+    try {
+        $script:CleanMsg.Text = 'Analyse en cours...'
+        $script:CleanMsg.Refresh()
+        $sum = [double]0
+        foreach ($li in $script:CleanList.Items) {
+            $ci = $script:CleanItems | Where-Object { $_.Key -eq $li.Tag } | Select-Object -First 1
+            $b = Get-CleanBytes $ci
+            $li.SubItems[1].Text = (Format-Size $b)
+            if ($li.Checked) { $sum += $b }
+            $script:CleanList.Refresh()
+        }
+        $script:CleanMsg.Text = ('Tu peux récupérer environ ' + (Format-Size $sum) + ' avec la sélection actuelle.')
+    } finally { $script:Form.Cursor = [System.Windows.Forms.Cursors]::Default }
+}
+
+$btnCleanScan.Add_Click({ Scan-Clean })
+$btnCleanGo.Add_Click({
+    $sel = @($script:CleanList.CheckedItems)
+    if ($sel.Count -eq 0) { $script:CleanMsg.Text = 'Coche au moins une ligne.'; return }
+    $dl = ($sel | Where-Object { $_.Tag -eq 'dl' })
+    $q = 'Nettoyer ' + $sel.Count + ' élément(s) ?'
+    if ($dl) { $q += "`n`nLes vieux téléchargements iront dans la Corbeille (récupérables)." }
+    if ([System.Windows.Forms.MessageBox]::Show($q, 'Nettoyage', 'YesNo', 'Question') -ne 'Yes') { return }
+    $script:Form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
+    try {
+        $freed = [double]0
+        foreach ($li in $sel) {
+            $ci = $script:CleanItems | Where-Object { $_.Key -eq $li.Tag } | Select-Object -First 1
+            $script:CleanMsg.Text = 'Nettoyage : ' + $ci.Name + '...'
+            $script:CleanMsg.Refresh()
+            $before = Get-CleanBytes $ci
+            Invoke-Clean $ci
+            $after = Get-CleanBytes $ci
+            $freed += [Math]::Max(0, $before - $after)
+            $li.SubItems[1].Text = (Format-Size $after)
+        }
+        $script:CleanMsg.Text = ('Terminé : environ ' + (Format-Size $freed) + ' libérés.' + $(if ($dl) { ' (Les vieux téléchargements sont dans la Corbeille : vide-la pour récupérer la place.)' } else { '' }))
+        Set-Status 'Nettoyage terminé' ('Environ ' + (Format-Size $freed) + ' libérés.')
+        try { Refresh-Hardware } catch {}
+    } finally { $script:Form.Cursor = [System.Windows.Forms.Cursors]::Default }
+})
+
 # ---------- Page : Materiel ----------
 $pgHw = New-Page 'hardware'
 New-Heading $pgHw 'Matériel' 'Le détail complet de ta configuration.'
@@ -1659,7 +1842,8 @@ New-NavButton 'Tableau de bord' 'dash' 110
 New-NavButton 'Logiciels' 'soft' 160
 New-NavButton 'Pilotes' 'drivers' 210
 New-NavButton 'Matériel' 'hardware' 260
-New-NavButton 'Paramètres' 'settings' 310
+New-NavButton 'Nettoyage' 'clean' 310
+New-NavButton 'Paramètres' 'settings' 360
 
 
 
@@ -1687,7 +1871,7 @@ function Set-DarkChrome {
         [void][Win32.Dwm]::DwmSetWindowAttribute($h, 36, [ref]$txt, 4)
     } catch {}
     try {
-        $targets = @($script:ListView, $script:LogBox, $script:HwBox, $script:Content)
+        $targets = @($script:ListView, $script:CleanList, $script:LogBox, $script:HwBox, $script:Content)
         foreach ($k in $script:Pages.Keys) { $targets += $script:Pages[$k] }
         foreach ($c in $targets) {
             if ($c) { [void][Win32.Dwm]::SetWindowTheme($c.Handle, 'DarkMode_Explorer', $null) }
@@ -1708,6 +1892,8 @@ function Update-Layout {
     $script:LogBox.Width = $w
     $btnTech.Left = 34 + $w - $btnTech.Width
     $script:HwBox.Width = $w
+    $script:CleanList.Width = $w
+    $script:CleanMsg.Width = $w
     $script:DriverMsg.Width = $w
     $drvFlow.MaximumSize = New-Object System.Drawing.Size($w, 0)
     Set-CardsWidth $drvFlow $w 400

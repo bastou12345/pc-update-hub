@@ -1,1 +1,1 @@
-{"version": "2.3.0", "file": "PCUpdateHub.ps1", "sha256": "13CA4230245AF64D77A735CFF0A1E6DB6FB56A072F9B964CCB03376AA9AC01AA", "notes": "Place restante sur chaque disque, appli plus legere (animation a la demande, priorite basse et memoire rendue en arriere-plan)."}
+{"version": "2.4.0", "file": "PCUpdateHub.ps1", "sha256": "46F1A02441EA387B2764EAB852A8BA2BCEFBA62BC2A4D2300F59001BB9CD398C", "notes": "Nouvelle page Nettoyage : libere de la place (temporaires, cache Windows Update, corbeille, vieux telechargements)."}
