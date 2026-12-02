@@ -4,11 +4,16 @@
 #  a jour tout seul depuis GitHub.
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
-$script:AppVersion = '2.1.1'
+param([switch]$Background, [switch]$Relaunch)
+$script:AppVersion = '2.2.0'
+$script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
 
 # --- Nettete sur ecrans haute resolution (avant toute fenetre) ---
+try {
+    Add-Type -Namespace Win32 -Name Native -MemberDefinition '[DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr hIcon);'
+} catch {}
 try {
     Add-Type -Namespace Win32 -Name Dpi -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'
     [Win32.Dpi]::SetProcessDPIAware() | Out-Null
@@ -18,10 +23,25 @@ try {
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) {
     try {
-        Start-Process powershell -Verb RunAs -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`""
+        $bgArg = ''
+        if ($Background) { $bgArg = ' -Background' }
+        if ($Relaunch) { $bgArg += ' -Relaunch' }
+        Start-Process powershell -Verb RunAs -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`"$bgArg"
     } catch {}
     exit
 }
+
+# --- Une seule instance a la fois (si deja ouverte : on la reaffiche) ---
+$script:Mutex = New-Object System.Threading.Mutex($false, 'Global\PCUpdateHubSingleton')
+$got = $false
+$waitMs = 0
+if ($Relaunch) { $waitMs = 8000 }
+try { $got = $script:Mutex.WaitOne($waitMs) } catch [System.Threading.AbandonedMutexException] { $got = $true }
+if (-not $got) {
+    try { $ev0 = [System.Threading.EventWaitHandle]::OpenExisting('Global\PCUpdateHubShow'); [void]$ev0.Set() } catch {}
+    exit
+}
+$script:ShowEvent = New-Object System.Threading.EventWaitHandle($false, [System.Threading.EventResetMode]::AutoReset, 'Global\PCUpdateHubShow')
 
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
 
@@ -155,16 +175,17 @@ function Set-CardValue($card, [string]$value, [string]$sub = '', $color = $null)
 # ============================================================
 $script:DataDir      = Join-Path $env:APPDATA 'PCUpdateHub'
 $script:SettingsFile = Join-Path $script:DataDir 'settings.json'
-$script:Settings     = @{ AutoUpdateApp = $true; AutoScanSoftware = $true; LastAutoTarget = '' }
+$script:Settings     = @{ AutoUpdateApp = $true; AutoScanSoftware = $true; LastAutoTarget = ''; RunInBackground = $true; AutostartAsked = $false; CheckEveryHours = 6 }
 
 function Load-Settings {
     try {
         if (Test-Path $script:SettingsFile) {
             $o = Get-Content $script:SettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
-            foreach ($k in @('AutoUpdateApp', 'AutoScanSoftware')) {
+            foreach ($k in @('AutoUpdateApp', 'AutoScanSoftware', 'RunInBackground', 'AutostartAsked')) {
                 if ($null -ne $o.$k) { $script:Settings[$k] = [bool]$o.$k }
             }
             if ($null -ne $o.LastAutoTarget) { $script:Settings.LastAutoTarget = [string]$o.LastAutoTarget }
+            if ($null -ne $o.CheckEveryHours) { $script:Settings.CheckEveryHours = [int]$o.CheckEveryHours }
         }
     } catch {}
 }
@@ -442,10 +463,32 @@ function Write-Log([string]$text) {
     Show-Log ''
 }
 
-function Add-Job([string]$title, [string]$wingetArgs, [string]$kind) {
-    $script:Queue.Enqueue(@{ Title = $title; Args = $wingetArgs; Kind = $kind; File = $null; Proc = $null })
+$script:Feed = New-Object System.Collections.ArrayList
+$script:FeedPanel = $null
+$script:LastScanTime = $null
+
+function Add-Feed([string]$text, [string]$kind = 'info') {
+    [void]$script:Feed.Insert(0, @{ Text = $text; Kind = $kind; Time = (Get-Date) })
+    while ($script:Feed.Count -gt 12) { $script:Feed.RemoveAt($script:Feed.Count - 1) }
+    if ($script:FeedPanel) { $script:FeedPanel.Invalidate() }
 }
 
+function Get-FriendlyName([string]$n) {
+    $x = ($n -replace '\s+version\s+[\d\.]+\s*$', '').Trim()
+    if (-not $x) { $x = $n }
+    return $x
+}
+
+function Set-ItemStatus([string]$id, [string]$text) {
+    if (-not $script:ListView) { return }
+    foreach ($li in $script:ListView.Items) {
+        if ([string]$li.Tag -eq $id) { $li.SubItems[3].Text = $text }
+    }
+}
+
+function Add-Job([string]$title, [string]$wingetArgs, [string]$kind, [string]$id = '', [string]$name = '') {
+    $script:Queue.Enqueue(@{ Title = $title; Args = $wingetArgs; Kind = $kind; Id = $id; Name = $name; File = $null; Proc = $null })
+}
 function Update-Progress {
     if ($script:JobsTotal -gt 0) {
         $script:Progress = [int](100 * $script:JobsDone / $script:JobsTotal)
@@ -481,8 +524,15 @@ function Start-NextJob {
     $script:Current = $job
     $step = $script:JobsDone + 1
     Set-Status $job.Title ("Étape {0} sur {1}" -f $step, $script:JobsTotal)
+    if ($job.Kind -eq 'scan') {
+        Add-Feed 'Recherche des mises à jour en cours...' 'run'
+    } elseif ($job.Kind -eq 'upgrade') {
+        $nm = [string]$job.Name
+        if (-not $nm) { $nm = 'tes logiciels' }
+        Add-Feed ('Mise à jour de ' + $nm + ' en cours...') 'run'
+        if ($job.Id) { Set-ItemStatus $job.Id 'En cours...' }
+    }
 }
-
 function Complete-Job {
     $job = $script:Current
     $live = Read-LiveLog $job.File
@@ -492,15 +542,28 @@ function Complete-Job {
     if ($job.Kind -eq 'scan') {
         $script:Updates = @(Parse-WingetList $live)
         Update-SoftwareView
+        $n = @($script:Updates).Count
+        if ($n -eq 0) { Add-Feed 'Tous tes logiciels sont à jour.' 'ok' }
+        elseif ($n -eq 1) { Add-Feed '1 logiciel peut être mis à jour.' 'info' }
+        else { Add-Feed ("$n logiciels peuvent être mis à jour.") 'info' }
     } elseif ($job.Kind -eq 'upgrade') {
-        if ($code -eq 0) { $script:OkCount++ } else { $script:FailCount++ }
+        $nm = [string]$job.Name
+        if (-not $nm) { $nm = 'Tes logiciels' }
+        if ($code -eq 0) {
+            $script:OkCount++
+            Add-Feed ($nm + ' est à jour.') 'ok'
+            if ($job.Id) { Set-ItemStatus $job.Id 'Terminé' }
+        } else {
+            $script:FailCount++
+            Add-Feed ($nm + ' : la mise à jour n''a pas abouti, réessaie plus tard.') 'warn'
+            if ($job.Id) { Set-ItemStatus $job.Id 'À revoir' }
+        }
     }
     $script:JobsDone++
     Update-Progress
     $script:Current = $null
     Start-NextJob
 }
-
 function Finish-Queue {
     $script:JobTimer.Stop()
     $script:Busy = $false
@@ -510,7 +573,7 @@ function Finish-Queue {
     Show-Log ''
     if ($script:FailCount -gt 0) {
         $script:StatusColor = $script:C.Warn
-        Set-Status 'Terminé avec des avertissements' ("{0} réussie(s), {1} à revoir (voir le journal)." -f $script:OkCount, $script:FailCount)
+        Set-Status 'Terminé avec quelques avertissements' ("{0} réussie(s), {1} à revoir. Clique sur Détails techniques pour comprendre." -f $script:OkCount, $script:FailCount)
     } elseif ($script:OkCount -gt 0) {
         $script:StatusColor = $script:C.Good
         Set-Status 'Mises à jour terminées' ("{0} logiciel(s) mis à jour." -f $script:OkCount)
@@ -520,35 +583,27 @@ function Finish-Queue {
         if ($n -gt 0) { Set-Status 'Recherche terminée' ("{0} mise(s) à jour disponible(s)." -f $n) }
         else { Set-Status 'Tout est à jour' 'Aucun logiciel à mettre à jour.' }
     }
+    Update-Badge
     $script:Banner.Invalidate()
 }
-
 function Update-SoftwareView {
-    $n = @($script:Updates).Count
     if ($script:ListView) {
         $script:ListView.BeginUpdate()
         $script:ListView.Items.Clear()
         foreach ($u in $script:Updates) {
-            $li = New-Object System.Windows.Forms.ListViewItem $u.Name
+            $li = New-Object System.Windows.Forms.ListViewItem (Get-FriendlyName $u.Name)
             [void]$li.SubItems.Add($u.Version)
             [void]$li.SubItems.Add($u.Available)
-            [void]$li.SubItems.Add($u.Id)
+            [void]$li.SubItems.Add('À mettre à jour')
             $li.Tag = $u.Id
             $li.Checked = $true
             [void]$script:ListView.Items.Add($li)
         }
         $script:ListView.EndUpdate()
     }
-    if ($script:HeroCard) {
-        if ($n -gt 0) {
-            $txt = if ($n -eq 1) { '1 mise à jour disponible' } else { "$n mises à jour disponibles" }
-            Set-CardValue $script:HeroCard $txt ("Dernière recherche : {0:HH:mm}" -f (Get-Date))
-        } else {
-            Set-CardValue $script:HeroCard 'Tout est à jour' ("Dernière recherche : {0:HH:mm}" -f (Get-Date))
-        }
-    }
+    $script:LastScanTime = Get-Date
+    Update-Badge
 }
-
 $script:CommonArgs = '--silent --accept-package-agreements --accept-source-agreements --disable-interactivity'
 
 function Start-Scan {
@@ -566,19 +621,19 @@ function Start-UpgradeIds($items) {
     }
     foreach ($u in $items) {
         if ($u.Id -match '^[\w\.\-\+]+$') {
-            Add-Job ("Mise à jour : " + $u.Name) ('upgrade --id ' + $u.Id + ' --exact ' + $script:CommonArgs) 'upgrade'
+            $nm = Get-FriendlyName $u.Name
+            Add-Job ('Mise à jour : ' + $nm) ('upgrade --id ' + $u.Id + ' --exact ' + $script:CommonArgs) 'upgrade' $u.Id $nm
         }
     }
     Add-Job 'Vérification finale' 'upgrade --accept-source-agreements' 'scan'
     Start-Queue
 }
-
 function Start-UpgradeAll {
     if ($script:Busy) { return }
     if (@($script:Updates).Count -gt 0) {
         Start-UpgradeIds $script:Updates
     } else {
-        Add-Job 'Mise à jour de tous les logiciels' ('upgrade --all ' + $script:CommonArgs) 'upgrade'
+        Add-Job 'Mise à jour de tous les logiciels' ('upgrade --all ' + $script:CommonArgs) 'upgrade' '' 'tous tes logiciels'
         Add-Job 'Vérification finale' 'upgrade --accept-source-agreements' 'scan'
         Start-Queue
     }
@@ -672,7 +727,10 @@ function Handle-NetTick {
     if ($script:AppState -eq 'restarting') {
         if ((Get-Date) -ge $script:RestartAt) {
             $script:NetTimer.Stop()
-            Start-Process powershell -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $script:ScriptPath + '"') -WindowStyle Hidden
+            $bgArg = ' -Relaunch'
+            if (-not $script:Form.Visible) { $bgArg += ' -Background' }
+            $script:Quitting = $true
+            Start-Process powershell -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $script:ScriptPath + '"' + $bgArg) -WindowStyle Hidden
             $script:Form.Close()
         }
         return
@@ -700,6 +758,7 @@ function Handle-NetTick {
                 $script:BtnApp.Text = 'Installer la v' + $script:UpdateInfo.version
                 $script:BtnApp.Visible = $true
                 Set-Status ("Nouvelle version disponible : " + $script:UpdateInfo.version) ([string]$script:UpdateInfo.notes)
+                Update-Badge
                 Start-StartupScan
             }
             return
@@ -916,7 +975,7 @@ function New-Heading($parent, [string]$title, [string]$sub) {
 $pgDash = New-Page 'dash'
 New-Heading $pgDash 'Tableau de bord' 'Ton PC en un coup d''œil, et toutes les mises à jour au même endroit.'
 
-$script:HeroCard = New-Card 820 128 'Mises à jour des logiciels' 'Recherche en cours...' 26
+$script:HeroCard = New-Card 820 128 'Mises à jour à faire' 'Recherche en cours...' 26
 $script:HeroCard.Tag.Reserve = 0
 $script:HeroCard.Location = New-Object System.Drawing.Point(34, 100)
 $script:HeroCard.Size = New-Object System.Drawing.Size(820, 128)
@@ -969,7 +1028,7 @@ function Refresh-Hardware {
 
 # ---------- Page : Logiciels ----------
 $pgSoft = New-Page 'soft'
-New-Heading $pgSoft 'Logiciels' 'Les applications installées qui ont une version plus récente (via winget).'
+New-Heading $pgSoft 'Logiciels' 'Tes applications qui ont une nouvelle version disponible.'
 
 $btnScan = New-FlatButton 'Rechercher' 140 38 $false
 $btnScan.Location = New-Object System.Drawing.Point(34, 100)
@@ -998,23 +1057,64 @@ $script:ListView.BorderStyle = 'None'
 $script:ListView.BackColor = $script:C.Card
 $script:ListView.ForeColor = $script:C.Text
 $script:ListView.Font = New-Object System.Drawing.Font('Segoe UI', 10)
-[void]$script:ListView.Columns.Add('Logiciel', 330)
-[void]$script:ListView.Columns.Add('Version actuelle', 140)
-[void]$script:ListView.Columns.Add('Disponible', 140)
-[void]$script:ListView.Columns.Add('Identifiant', 260)
+[void]$script:ListView.Columns.Add('Logiciel', 380)
+[void]$script:ListView.Columns.Add('Installée', 140)
+[void]$script:ListView.Columns.Add('Nouvelle version', 160)
+[void]$script:ListView.Columns.Add('État', 170)
 $script:ListView.Location = New-Object System.Drawing.Point(34, 152)
 $script:ListView.Size = New-Object System.Drawing.Size(900, 250)
 $script:ListView.Anchor = 'Top, Left, Right'
 $pgSoft.Controls.Add($script:ListView)
 
 $logLbl = New-Object System.Windows.Forms.Label
-$logLbl.Text = 'Journal'
+$logLbl.Text = 'Activité'
 $logLbl.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 11)
 $logLbl.ForeColor = $script:C.Muted
 $logLbl.AutoSize = $true
 $logLbl.Location = New-Object System.Drawing.Point(34, 414)
 $logLbl.Anchor = 'Left, Bottom'
 $pgSoft.Controls.Add($logLbl)
+
+$script:FeedPanel = New-Object BufferedPanel
+$script:FeedPanel.Location = New-Object System.Drawing.Point(34, 442)
+$script:FeedPanel.Size = New-Object System.Drawing.Size(900, 150)
+$script:FeedPanel.Anchor = 'Top, Bottom, Left, Right'
+$script:FeedPanel.BackColor = $script:C.Bg
+$script:FeedPanel.Add_Paint({
+    param($s, $e)
+    $g = $e.Graphics
+    $g.SmoothingMode = 'AntiAlias'
+    $g.TextRenderingHint = 'ClearTypeGridFit'
+    $path = New-RoundRect 0.5 0.5 ($s.Width - 2) ($s.Height - 2) 12
+    $fill = New-Object System.Drawing.SolidBrush $script:C.Card
+    $pen = New-Object System.Drawing.Pen $script:C.CardBorder
+    $g.FillPath($fill, $path)
+    $g.DrawPath($pen, $path)
+    $f = New-Object System.Drawing.Font('Segoe UI', 10)
+    $fs = New-Object System.Drawing.Font('Segoe UI', 9)
+    $bT = New-Object System.Drawing.SolidBrush $script:C.Text
+    $bM = New-Object System.Drawing.SolidBrush $script:C.Muted
+    if ($script:Feed.Count -eq 0) {
+        $g.DrawString('Rien pour le moment. Clique sur Rechercher pour voir ce qui peut être mis à jour.', $f, $bM, 18, 16)
+    } else {
+        $y = 12
+        foreach ($it in $script:Feed) {
+            if (($y + 24) -gt $s.Height) { break }
+            $col = $script:C.Muted
+            if ($it.Kind -eq 'ok') { $col = $script:C.Good }
+            elseif ($it.Kind -eq 'warn') { $col = $script:C.Warn }
+            elseif ($it.Kind -eq 'run') { $col = $script:C.Accent2 }
+            $dot = New-Object System.Drawing.SolidBrush $col
+            $g.FillEllipse($dot, 18, ($y + 6), 10, 10)
+            $dot.Dispose()
+            $g.DrawString([string]$it.Text, $f, $bT, 38, $y)
+            $g.DrawString(([datetime]$it.Time).ToString('HH:mm'), $fs, $bM, ($s.Width - 56), ($y + 2))
+            $y += 26
+        }
+    }
+    foreach ($o in @($path, $fill, $pen, $f, $fs, $bT, $bM)) { $o.Dispose() }
+})
+$pgSoft.Controls.Add($script:FeedPanel)
 
 $script:LogBox = New-Object System.Windows.Forms.TextBox
 $script:LogBox.Multiline = $true
@@ -1025,10 +1125,28 @@ $script:LogBox.Font = New-Object System.Drawing.Font('Consolas', 9.5)
 $script:LogBox.BackColor = (Rgb 10 11 16)
 $script:LogBox.ForeColor = (Rgb 190 240 210)
 $script:LogBox.BorderStyle = 'None'
-$script:LogBox.Location = New-Object System.Drawing.Point(34, 440)
+$script:LogBox.Location = New-Object System.Drawing.Point(34, 442)
 $script:LogBox.Size = New-Object System.Drawing.Size(900, 150)
 $script:LogBox.Anchor = 'Top, Bottom, Left, Right'
+$script:LogBox.Visible = $false
 $pgSoft.Controls.Add($script:LogBox)
+
+$btnTech = New-FlatButton 'Détails techniques' 170 28 $false
+$btnTech.Font = New-Object System.Drawing.Font('Segoe UI', 9)
+$btnTech.Location = New-Object System.Drawing.Point(764, 410)
+$btnTech.Anchor = 'Right, Bottom'
+$btnTech.Add_Click({
+    if ($script:LogBox.Visible) {
+        $script:LogBox.Visible = $false
+        $script:FeedPanel.Visible = $true
+        $btnTech.Text = 'Détails techniques'
+    } else {
+        $script:FeedPanel.Visible = $false
+        $script:LogBox.Visible = $true
+        $btnTech.Text = 'Retour'
+    }
+})
+$pgSoft.Controls.Add($btnTech)
 
 # ---------- Page : Pilotes ----------
 $script:DrvCards = @{}
@@ -1126,18 +1244,44 @@ function Format-ShortDate([string]$d) {
     try { return ([datetime]::Parse($d, [Globalization.CultureInfo]::InvariantCulture)).ToString('dd/MM/yyyy') } catch { return $d }
 }
 
+$script:DrvAdvice = @{
+    gpu     = @{ ok = 'Tout est bon. Les pilotes NVIDIA sortent souvent : en installer un de temps en temps, ou avant un gros jeu, suffit.'
+                 update = 'Installe-le avant ton prochain gros jeu : ça apporte souvent des gains de performance et des corrections de bugs.' }
+    chipset = @{ ok = 'Parfait, rien à faire. Ce pilote aide ton processeur à bien gérer l''énergie et les performances.'
+                 update = 'Je te le recommande : il améliore les performances et la stabilité du processeur. Installe-le puis redémarre le PC.' }
+    bios    = @{ ok = 'Tu as la dernière version, ne touche à rien.'
+                 update = 'Pas urgent : si ton PC fonctionne bien, laisse-le comme ça. Ne mets le BIOS à jour que si tu as un souci précis (plantages, mémoire, démarrage).' }
+    audio   = @{ ok = 'Tout va bien, rien à faire.'
+                 update = 'À faire seulement si tu as un souci de son (grésillements, micro). Sinon, ça peut attendre.' }
+    lan     = @{ ok = 'Ta connexion filaire est à jour, rien à faire.'
+                 update = 'À installer si ta connexion coupe ou ralentit. Sinon, ça peut attendre.' }
+    wifi    = @{ ok = 'Ton Wi-Fi est à jour, rien à faire.'
+                 update = 'À installer si ton Wi-Fi décroche ou ralentit. Sinon, ça peut attendre.' }
+}
+$script:AdviceUnknown = 'Je n''arrive pas à lire ta version avec certitude. Compare-la à la main avec celle du site.'
+$script:AdviceNoCatalog = 'Je n''ai pas pu joindre le catalogue en ligne : vérifie ta connexion puis relance l''analyse.'
+
+function Set-DriverCard([string]$key, [string]$status, $color, [string]$advice, [string]$versions, [string]$meta) {
+    $c = $script:DrvCards[$key]
+    $c.Tag.Status = $status
+    $c.Tag.Color = $color
+    $c.Tag.Advice = $advice
+    $c.Tag.Versions = $versions
+    $c.Tag.Meta = $meta
+    $c.Invalidate()
+}
+
 function Scan-Drivers {
     $script:Form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
     try {
         Set-Status 'Analyse des pilotes...' 'Lecture des versions installées et du catalogue en ligne.'
-        $script:Form.Refresh()
+        try { $script:Form.Refresh() } catch {}
         $inst = Get-InstalledDrivers
         $cat = Get-DriverCatalog
         $catOk = ($cat -and ([string]$cat.board -eq [string]$script:BoardProduct))
         $todo = 0
         foreach ($k in @('gpu', 'chipset', 'bios', 'audio', 'lan', 'wifi')) {
-            $card = $script:DrvCards[$k]
-            $btn = $card.Tag.Button
+            $btn = $script:DrvCards[$k].Tag.Button
             $iv = ''; $name = ''
             if ($inst.ContainsKey($k)) { $iv = [string]$inst[$k].Version; $name = [string]$inst[$k].Name }
             $lv = ''; $ld = ''; $url = ''
@@ -1145,40 +1289,36 @@ function Scan-Drivers {
                 $latest = $cat.items.$k
                 if ($latest) { $lv = [string]$latest.version; $ld = [string]$latest.date; $url = [string]$latest.url }
             }
-            $script:DrvResult[$k] = @{ Url = $url; Latest = $lv }
+            $script:DrvResult[$k] = @{ Url = $url; Latest = $lv; Pending = $false }
             $shownInst = 'non détectée'
             if ($iv) { $shownInst = $iv }
-            $line1 = 'Installée : ' + $shownInst
-            if ($lv) { $line1 += '     Dernière : ' + $lv }
+            $versions = 'Installée : ' + $shownInst
+            if ($lv) { $versions += '      Dernière : ' + $lv }
             $short = $name
-            if ($short.Length -gt 34) { $short = $short.Substring(0, 34) + '...' }
-            $line2 = $short
-            if ($ld) { $line2 = 'Publiée le ' + (Format-ShortDate $ld) + '  -  ' + $short }
-            $sub = $line1 + "`n" + $line2
+            if ($short.Length -gt 36) { $short = $short.Substring(0, 36) + '...' }
+            $meta = $short
+            if ($ld) { $meta = 'Publiée le ' + (Format-ShortDate $ld) + '  -  ' + $short }
 
             if (-not $catOk) {
-                Set-CardValue $card 'Catalogue indisponible' $sub $script:C.Muted
+                Set-DriverCard $k 'Catalogue indisponible' $script:C.Muted $script:AdviceNoCatalog $versions $meta
                 $btn.Enabled = ($k -eq 'gpu')
+                if ($k -eq 'gpu') { $btn.Text = 'Ouvrir la page NVIDIA' }
                 continue
             }
             $cmp = Compare-DriverVersion $k $iv $lv
             if ($k -eq 'gpu') { $btn.Text = 'Ouvrir la page NVIDIA' } else { $btn.Text = 'Télécharger la v' + $lv }
             if ($null -eq $cmp) {
-                if ($iv) { Set-CardValue $card 'À vérifier' $sub $script:C.Warn }
-                else { Set-CardValue $card 'Version installée non détectée' $sub $script:C.Warn }
+                if ($iv) { Set-DriverCard $k 'À vérifier' $script:C.Warn $script:AdviceUnknown $versions $meta }
+                else { Set-DriverCard $k 'Version installée non détectée' $script:C.Warn $script:AdviceUnknown $versions $meta }
                 $btn.Enabled = $true
-            } elseif ($cmp -eq 0) {
-                Set-CardValue $card 'À jour' $sub $script:C.Good
-                $btn.Enabled = $false
-                $btn.Text = 'Rien à faire'
-            } elseif ($cmp -gt 0) {
-                Set-CardValue $card 'Plus récent que le site' $sub $script:C.Good
+            } elseif ($cmp -ge 0) {
+                Set-DriverCard $k 'À jour' $script:C.Good $script:DrvAdvice[$k].ok $versions $meta
                 $btn.Enabled = $false
                 $btn.Text = 'Rien à faire'
             } else {
-                Set-CardValue $card 'Mise à jour disponible' $sub $script:C.Warn
+                Set-DriverCard $k 'Mise à jour disponible' $script:C.Warn $script:DrvAdvice[$k].update $versions $meta
                 $btn.Enabled = $true
-                $todo++
+                if ($k -ne 'bios') { $script:DrvResult[$k].Pending = $true; $todo++ }
             }
         }
         if (-not $cat) {
@@ -1188,15 +1328,15 @@ function Scan-Drivers {
             Set-Status 'Matériel non couvert par le catalogue' ('Le catalogue est prévu pour : ' + [string]$cat.board + '. Ta carte : ' + [string]$script:BoardProduct)
             Show-DriverInfo ('Le catalogue de pilotes est prévu pour la carte ' + [string]$cat.board + ', pas pour ' + [string]$script:BoardProduct + '.')
         } elseif ($todo -gt 0) {
-            Set-Status 'Analyse des pilotes terminée' ("$todo mise(s) à jour disponible(s). Clique sur Télécharger dans la case concernée.")
+            Set-Status 'Analyse des pilotes terminée' ("$todo pilote(s) peuvent être mis à jour. Lis mon conseil dans chaque case.")
         } else {
             Set-Status 'Analyse des pilotes terminée' 'Tous tes pilotes suivis sont à jour.'
         }
+        Update-Badge
     } finally {
         $script:Form.Cursor = [System.Windows.Forms.Cursors]::Default
     }
 }
-
 function Open-DriverDownload([string]$key) {
     if ($key -eq 'gpu') { Open-GpuDriver; return }
     $res = $script:DrvResult[$key]
@@ -1233,12 +1373,45 @@ $drvFlow.AutoScroll = $true
 $pgDrv.Controls.Add($drvFlow)
 
 function New-DriverCard([string]$key, [string]$title) {
-    $c = New-Card 420 150 $title 'Clique sur Analyser mes pilotes' 11.5
-    $c.Tag.Reserve = 50
-    $c.Tag.Color = $script:C.Muted
-    $b = New-FlatButton 'Télécharger' 270 36 $true
+    $c = New-Object BufferedPanel
+    $c.Size = New-Object System.Drawing.Size(420, 208)
+    $c.Margin = New-Object System.Windows.Forms.Padding(0, 0, 16, 16)
+    $c.BackColor = $script:C.Bg
+    $c.Tag = @{ Title = $title; Status = 'En attente d''analyse'; Color = $script:C.Muted; Advice = ''; Versions = ''; Meta = ''; Button = $null }
+    $c.Add_Paint({
+        param($s, $e)
+        $g = $e.Graphics
+        $g.SmoothingMode = 'AntiAlias'
+        $g.TextRenderingHint = 'ClearTypeGridFit'
+        $path = New-RoundRect 0.5 0.5 ($s.Width - 2) ($s.Height - 2) 14
+        $fill = New-Object System.Drawing.SolidBrush $script:C.Card
+        $pen = New-Object System.Drawing.Pen $script:C.CardBorder
+        $g.FillPath($fill, $path)
+        $g.DrawPath($pen, $path)
+        $t = $s.Tag
+        $fTitle = New-Object System.Drawing.Font('Segoe UI', 9)
+        $fStatus = New-Object System.Drawing.Font('Segoe UI Semibold', 12.5)
+        $fLab = New-Object System.Drawing.Font('Segoe UI Semibold', 9)
+        $fAdv = New-Object System.Drawing.Font('Segoe UI', 9.5)
+        $fSmall = New-Object System.Drawing.Font('Segoe UI', 8.5)
+        $bMuted = New-Object System.Drawing.SolidBrush $script:C.Muted
+        $bStatus = New-Object System.Drawing.SolidBrush $t.Color
+        $bAcc = New-Object System.Drawing.SolidBrush $script:C.Accent2
+        $bAdv = New-Object System.Drawing.SolidBrush (Rgb 205 212 232)
+        $g.DrawString([string]$t.Title.ToUpper(), $fTitle, $bMuted, 18, 14)
+        $g.DrawString([string]$t.Status, $fStatus, $bStatus, 18, 34)
+        if ($t.Advice) {
+            $g.DrawString('Mon conseil', $fLab, $bAcc, 18, 66)
+            $rect = New-Object System.Drawing.RectangleF(18, 83, ($s.Width - 36), 46)
+            $g.DrawString([string]$t.Advice, $fAdv, $bAdv, $rect)
+        }
+        $g.DrawString([string]$t.Versions, $fSmall, $bMuted, 18, 134)
+        $g.DrawString([string]$t.Meta, $fSmall, $bMuted, 18, 150)
+        foreach ($o in @($path, $fill, $pen, $fTitle, $fStatus, $fLab, $fAdv, $fSmall, $bMuted, $bStatus, $bAcc, $bAdv)) { $o.Dispose() }
+    })
+    $b = New-FlatButton 'Télécharger' 270 34 $true
     $b.Tag = $key
-    $b.Location = New-Object System.Drawing.Point(18, 106)
+    $b.Location = New-Object System.Drawing.Point(18, 168)
     $b.Add_Click({ param($s, $e) Open-DriverDownload ([string]$s.Tag) })
     $c.Controls.Add($b)
     $c.Tag.Button = $b
@@ -1287,32 +1460,97 @@ $btnReport.Location = New-Object System.Drawing.Point(184, 100)
 $btnReport.Add_Click({ Save-Report })
 $pgHw.Controls.Add($btnReport)
 
+function Test-Autostart {
+    try { return [bool](Get-ScheduledTask -TaskName 'PC Update Hub' -ErrorAction SilentlyContinue) } catch { return $false }
+}
+
+function Set-Autostart([bool]$on) {
+    try {
+        if ($on) {
+            $user = $env:USERDOMAIN + '\' + $env:USERNAME
+            $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $script:ScriptPath + '" -Background')
+            $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+            $trigger.Delay = 'PT30S'
+            $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
+            $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
+            Register-ScheduledTask -TaskName 'PC Update Hub' -Action $action -Trigger $trigger -Principal $principal -Settings $set -Force -ErrorAction Stop | Out-Null
+        } elseif (Test-Autostart) {
+            Unregister-ScheduledTask -TaskName 'PC Update Hub' -Confirm:$false -ErrorAction Stop
+        }
+        return $true
+    } catch { return $false }
+}
+
+
 # ---------- Page : Paramètres ----------
 $pgSet = New-Page 'settings'
-New-Heading $pgSet 'Paramètres' 'Mises à jour automatiques et informations sur l application.'
+New-Heading $pgSet 'Paramètres' 'Mises à jour automatiques et fonctionnement en arrière-plan.'
+$script:NoEvents = $false
 
-$chkApp = New-Object System.Windows.Forms.CheckBox
-$chkApp.Text = 'Mettre à jour PC Update Hub automatiquement au démarrage'
-$chkApp.Checked = [bool]$script:Settings.AutoUpdateApp
-$chkApp.AutoSize = $true
-$chkApp.Font = New-Object System.Drawing.Font('Segoe UI', 11)
-$chkApp.ForeColor = $script:C.Text
-$chkApp.Location = New-Object System.Drawing.Point(36, 112)
-$chkApp.Add_CheckedChanged({ $script:Settings.AutoUpdateApp = $chkApp.Checked; Save-Settings })
-$pgSet.Controls.Add($chkApp)
+function New-SettingCheck([string]$text, [bool]$checked, [int]$top) {
+    $c = New-Object System.Windows.Forms.CheckBox
+    $c.Text = $text
+    $c.Checked = $checked
+    $c.AutoSize = $true
+    $c.Font = New-Object System.Drawing.Font('Segoe UI', 11)
+    $c.ForeColor = $script:C.Text
+    $c.Location = New-Object System.Drawing.Point(36, $top)
+    $pgSet.Controls.Add($c)
+    return $c
+}
 
-$chkScan = New-Object System.Windows.Forms.CheckBox
-$chkScan.Text = 'Rechercher les mises à jour des logiciels au démarrage'
-$chkScan.Checked = [bool]$script:Settings.AutoScanSoftware
-$chkScan.AutoSize = $true
-$chkScan.Font = New-Object System.Drawing.Font('Segoe UI', 11)
-$chkScan.ForeColor = $script:C.Text
-$chkScan.Location = New-Object System.Drawing.Point(36, 148)
+$chkApp = New-SettingCheck 'Mettre à jour PC Update Hub automatiquement' ([bool]$script:Settings.AutoUpdateApp) 112
+$chkApp.Add_CheckedChanged({ $script:Settings.AutoUpdateApp = $chkApp.Checked; $script:AppAuto = $chkApp.Checked; Save-Settings })
+
+$chkScan = New-SettingCheck 'Chercher automatiquement les mises à jour des logiciels' ([bool]$script:Settings.AutoScanSoftware) 148
 $chkScan.Add_CheckedChanged({ $script:Settings.AutoScanSoftware = $chkScan.Checked; Save-Settings })
-$pgSet.Controls.Add($chkScan)
+
+$chkBg = New-SettingCheck 'Rester actif en arrière-plan (icône près de l''horloge)' ([bool]$script:Settings.RunInBackground) 184
+$chkBg.Add_CheckedChanged({ $script:Settings.RunInBackground = $chkBg.Checked; Save-Settings })
+
+$chkAuto = New-SettingCheck 'Démarrer avec Windows (surveillance automatique)' (Test-Autostart) 220
+$chkAuto.Add_CheckedChanged({
+    if ($script:NoEvents) { return }
+    $want = $chkAuto.Checked
+    if (-not (Set-Autostart $want)) {
+        $script:NoEvents = $true
+        $chkAuto.Checked = (-not $want)
+        $script:NoEvents = $false
+        [System.Windows.Forms.MessageBox]::Show('Impossible de modifier le démarrage automatique.', 'PC Update Hub', 'OK', 'Warning') | Out-Null
+    } elseif ($want) {
+        $chkBg.Checked = $true
+    }
+})
+
+$lblEvery = New-Object System.Windows.Forms.Label
+$lblEvery.Text = 'Vérifier les mises à jour toutes les'
+$lblEvery.Font = New-Object System.Drawing.Font('Segoe UI', 11)
+$lblEvery.ForeColor = $script:C.Text
+$lblEvery.AutoSize = $true
+$lblEvery.Location = New-Object System.Drawing.Point(36, 266)
+$pgSet.Controls.Add($lblEvery)
+
+$script:EveryMap = @(1, 3, 6, 12, 24)
+$cmbEvery = New-Object System.Windows.Forms.ComboBox
+$cmbEvery.DropDownStyle = 'DropDownList'
+$cmbEvery.Font = New-Object System.Drawing.Font('Segoe UI', 10)
+[void]$cmbEvery.Items.AddRange(@('1 heure', '3 heures', '6 heures', '12 heures', '24 heures'))
+$idx = [Array]::IndexOf($script:EveryMap, [int]$script:Settings.CheckEveryHours)
+if ($idx -lt 0) { $idx = 2 }
+$cmbEvery.SelectedIndex = $idx
+$cmbEvery.Location = New-Object System.Drawing.Point(318, 262)
+$cmbEvery.Width = 130
+$cmbEvery.Add_SelectedIndexChanged({
+    if ($cmbEvery.SelectedIndex -ge 0) {
+        $script:Settings.CheckEveryHours = [int]$script:EveryMap[$cmbEvery.SelectedIndex]
+        $script:NextCycle = (Get-Date).AddHours([int]$script:Settings.CheckEveryHours)
+        Save-Settings
+    }
+})
+$pgSet.Controls.Add($cmbEvery)
 
 $btnCheckApp = New-FlatButton "Vérifier les mises à jour de l'application" 380 40 $true
-$btnCheckApp.Location = New-Object System.Drawing.Point(36, 200)
+$btnCheckApp.Location = New-Object System.Drawing.Point(36, 322)
 $btnCheckApp.Add_Click({ Start-AppCheck $true })
 $pgSet.Controls.Add($btnCheckApp)
 
@@ -1321,7 +1559,7 @@ $about.Text = ("Version installée : {0}`r`nSource des mises à jour : {1}`r`nDo
 $about.ForeColor = $script:C.Muted
 $about.Font = New-Object System.Drawing.Font('Segoe UI', 10)
 $about.AutoSize = $true
-$about.Location = New-Object System.Drawing.Point(36, 270)
+$about.Location = New-Object System.Drawing.Point(36, 392)
 $pgSet.Controls.Add($about)
 
 # ============================================================
@@ -1373,6 +1611,146 @@ New-NavButton 'Pilotes' 'drivers' 210
 New-NavButton 'Matériel' 'hardware' 260
 New-NavButton 'Paramètres' 'settings' 310
 
+
+# ============================================================
+#  PASTILLE, ICONE PRES DE L'HORLOGE, SURVEILLANCE AUTOMATIQUE
+# ============================================================
+$script:Quitting = $false
+$script:HintShown = $false
+$script:LastNotified = 0
+$script:BadgeIcon = $null
+$script:Tray = $null
+$script:NextCycle = (Get-Date)
+
+function Get-PendingParts {
+    $soft = @($script:Updates).Count
+    $drv = 0
+    foreach ($k in @($script:DrvResult.Keys)) { if ($script:DrvResult[$k].Pending) { $drv++ } }
+    $app = 0
+    if ($script:AppState -eq 'available') { $app = 1 }
+    return @{ Soft = $soft; Drv = $drv; App = $app; Total = ($soft + $drv + $app) }
+}
+
+function New-BadgeIcon([int]$count) {
+    $size = 64
+    $bmp = New-Object System.Drawing.Bitmap($size, $size)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    try {
+        $g.SmoothingMode = 'AntiAlias'
+        $g.InterpolationMode = 'HighQualityBicubic'
+        $g.TextRenderingHint = 'AntiAliasGridFit'
+        if ($script:LogoBitmap) {
+            $g.DrawImage($script:LogoBitmap, 0, 0, $size, $size)
+        } else {
+            $bb = New-Object System.Drawing.SolidBrush $script:C.Accent
+            $g.FillEllipse($bb, 4, 4, 56, 56)
+            $bb.Dispose()
+        }
+        if ($count -gt 0) {
+            $d = 40
+            $x = $size - $d
+            $y = $size - $d
+            $red = New-Object System.Drawing.SolidBrush (Rgb 235 52 66)
+            $white = [System.Drawing.Pen]::new([System.Drawing.Color]::White, [single]3)
+            $g.FillEllipse($red, $x, $y, ($d - 2), ($d - 2))
+            $g.DrawEllipse($white, $x, $y, ($d - 2), ($d - 2))
+            $txt = [string]$count
+            $px = 24
+            if ($count -gt 9) { $txt = '9+'; $px = 18 }
+            $font = New-Object System.Drawing.Font('Segoe UI', $px, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
+            $sf = New-Object System.Drawing.StringFormat
+            $sf.Alignment = [System.Drawing.StringAlignment]::Center
+            $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
+            $rect = New-Object System.Drawing.RectangleF($x, $y, ($d - 2), ($d - 2))
+            $g.DrawString($txt, $font, [System.Drawing.Brushes]::White, $rect, $sf)
+            foreach ($o in @($red, $white, $font, $sf)) { $o.Dispose() }
+        }
+    } finally { $g.Dispose() }
+    $h = $bmp.GetHicon()
+    $tmp = [System.Drawing.Icon]::FromHandle($h)
+    $ico = [System.Drawing.Icon]$tmp.Clone()
+    try { [void][Win32.Native]::DestroyIcon($h) } catch {}
+    $bmp.Dispose()
+    return $ico
+}
+
+function Update-Badge {
+    $parts = Get-PendingParts
+    $n = [int]$parts.Total
+    if ($script:HeroCard) {
+        $when = ''
+        if ($script:LastScanTime) { $when = ('     Dernière recherche : {0:HH:mm}' -f $script:LastScanTime) }
+        $sub = ('Logiciels : {0}     Pilotes : {1}     Application : {2}{3}' -f $parts.Soft, $parts.Drv, $parts.App, $when)
+        if ($n -eq 0) { Set-CardValue $script:HeroCard 'Tout est à jour' $sub $script:C.Good }
+        elseif ($n -eq 1) { Set-CardValue $script:HeroCard '1 mise à jour à faire' $sub $script:C.Warn }
+        else { Set-CardValue $script:HeroCard ("$n mises à jour à faire") $sub $script:C.Warn }
+    }
+    try {
+        $ico = New-BadgeIcon $n
+        if ($ico) {
+            $old = $script:BadgeIcon
+            $script:BadgeIcon = $ico
+            $script:Form.Icon = $ico
+            if ($script:Tray) {
+                $script:Tray.Icon = $ico
+                if ($n -eq 0) { $script:Tray.Text = 'PC Update Hub : tout est à jour' }
+                elseif ($n -eq 1) { $script:Tray.Text = 'PC Update Hub : 1 mise à jour à faire' }
+                else { $script:Tray.Text = ('PC Update Hub : {0} mises à jour à faire' -f $n) }
+            }
+            if ($old) { $old.Dispose() }
+        }
+    } catch {}
+    if ($script:Tray -and $n -gt $script:LastNotified -and $n -gt 0 -and -not $script:Form.Visible) {
+        $msg = "$n mises à jour à faire. Clique ici pour les voir."
+        if ($n -eq 1) { $msg = '1 mise à jour à faire. Clique ici pour la voir.' }
+        try { $script:Tray.ShowBalloonTip(8000, 'PC Update Hub', $msg, [System.Windows.Forms.ToolTipIcon]::Info) } catch {}
+    }
+    $script:LastNotified = $n
+}
+
+function Show-MainWindow {
+    $script:Form.ShowInTaskbar = $true
+    $script:Form.Opacity = 1
+    $script:Form.Show()
+    $script:Form.WindowState = 'Normal'
+    $script:Form.Activate()
+    $script:Form.BringToFront()
+}
+
+function Quit-App {
+    $script:Quitting = $true
+    $script:Form.Close()
+}
+
+function Start-BackgroundCycle {
+    if ($script:Busy -or $script:AppBusy -or ($script:AppState -in @('checking', 'downloading', 'restarting'))) {
+        $script:NextCycle = (Get-Date).AddMinutes(10)
+        return
+    }
+    $hours = [Math]::Max(1, [int]$script:Settings.CheckEveryHours)
+    $script:NextCycle = (Get-Date).AddHours($hours)
+    $script:StartupScanDone = $false
+    try { Scan-Drivers; $script:DrvScanned = $true } catch {}
+    if ($script:AppState -eq 'idle') { Start-AppCheck $false } else { Start-StartupScan }
+}
+
+# --- icone pres de l'horloge ---
+$script:Tray = New-Object System.Windows.Forms.NotifyIcon
+if ($script:Form.Icon) { $script:Tray.Icon = $script:Form.Icon } else { $script:Tray.Icon = [System.Drawing.SystemIcons]::Application }
+$script:Tray.Text = 'PC Update Hub'
+$trayMenu = New-Object System.Windows.Forms.ContextMenuStrip
+$miOpen = $trayMenu.Items.Add('Ouvrir PC Update Hub')
+$miOpen.Add_Click({ Show-MainWindow })
+$miScan = $trayMenu.Items.Add('Rechercher maintenant')
+$miScan.Add_Click({ Start-BackgroundCycle })
+[void]$trayMenu.Items.Add('-')
+$miQuit = $trayMenu.Items.Add('Quitter')
+$miQuit.Add_Click({ Quit-App })
+$script:Tray.ContextMenuStrip = $trayMenu
+$script:Tray.Add_DoubleClick({ Show-MainWindow })
+$script:Tray.Add_BalloonTipClicked({ Show-MainWindow })
+$script:Tray.Visible = $true
+
 # ============================================================
 #  MINUTEURS
 # ============================================================
@@ -1399,28 +1777,79 @@ $script:AnimTimer.Add_Tick({
 })
 $script:AnimTimer.Start()
 
+$script:CycleTimer = New-Object System.Windows.Forms.Timer
+$script:CycleTimer.Interval = 1000
+$script:CycleTimer.Add_Tick({
+    if ($script:ShowEvent -and $script:ShowEvent.WaitOne(0)) { Show-MainWindow }
+    if ((Get-Date) -ge $script:NextCycle) { Start-BackgroundCycle }
+})
+
+$script:FirstTimer = New-Object System.Windows.Forms.Timer
+$script:FirstTimer.Interval = 700
+$script:FirstTimer.Add_Tick({
+    $script:FirstTimer.Stop()
+    if (-not $script:Bg -and -not $script:Settings.AutostartAsked) {
+        $script:Settings.AutostartAsked = $true
+        Save-Settings
+        $q = 'PC Update Hub peut démarrer avec Windows et rester actif près de l''horloge : il cherche alors les mises à jour tout seul et te prévient avec une pastille numérotée.' + "`n`n" + 'Activer cette surveillance automatique ?'
+        $ans = [System.Windows.Forms.MessageBox]::Show($q, 'PC Update Hub', 'YesNo', 'Question')
+        if ($ans -eq 'Yes') {
+            if (Set-Autostart $true) {
+                $script:NoEvents = $true; $chkAuto.Checked = $true; $script:NoEvents = $false
+                $chkBg.Checked = $true
+            }
+        }
+    }
+    $script:NextCycle = (Get-Date).AddYears(1)
+    Start-BackgroundCycle
+})
+
 # ============================================================
 #  DEMARRAGE
 # ============================================================
 $script:Form.Add_Shown({
+    if ($script:Bg) {
+        $script:Form.Hide()
+        $script:Form.Opacity = 1
+        $script:Form.ShowInTaskbar = $true
+    }
     Show-Page 'dash'
     Set-Status 'Détection du matériel...' ''
-    $script:Form.Refresh()
+    try { $script:Form.Refresh() } catch {}
     try { Refresh-Hardware } catch {}
     Set-Status 'Prêt' ('PC Update Hub version ' + $script:AppVersion)
     $script:AppAuto = [bool]$script:Settings.AutoUpdateApp
-    Start-AppCheck $false
+    Update-Badge
+    $script:NextCycle = (Get-Date).AddYears(1)
+    $script:CycleTimer.Start()
+    $script:FirstTimer.Start()
 })
 
 $script:Form.Add_FormClosing({
+    param($s, $e)
+    if (-not $script:Quitting -and $script:Settings.RunInBackground -and $e.CloseReason -eq [System.Windows.Forms.CloseReason]::UserClosing) {
+        $e.Cancel = $true
+        $script:Form.Hide()
+        if (-not $script:HintShown) {
+            $script:HintShown = $true
+            try { $script:Tray.ShowBalloonTip(5000, 'PC Update Hub', 'Je reste actif près de l''horloge et je te préviens des mises à jour. Clic droit sur l''icône pour quitter.', [System.Windows.Forms.ToolTipIcon]::Info) } catch {}
+        }
+        return
+    }
     try {
-        $script:JobTimer.Stop(); $script:NetTimer.Stop(); $script:AnimTimer.Stop()
+        $script:JobTimer.Stop(); $script:NetTimer.Stop(); $script:AnimTimer.Stop(); $script:CycleTimer.Stop(); $script:FirstTimer.Stop()
         if ($script:Current -and $script:Current.Proc -and -not $script:Current.Proc.HasExited) { $script:Current.Proc.Kill() }
     } catch {}
+    try { $script:Tray.Visible = $false; $script:Tray.Dispose() } catch {}
 })
 
+if ($script:Bg) {
+    $script:Form.Opacity = 0
+    $script:Form.ShowInTaskbar = $false
+}
+
 try {
-    [void]$script:Form.ShowDialog()
+    [System.Windows.Forms.Application]::Run($script:Form)
 } catch {
     [System.Windows.Forms.MessageBox]::Show("Erreur : " + $_.Exception.Message, "PC Update Hub", 'OK', 'Error') | Out-Null
 }
