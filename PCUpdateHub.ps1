@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.8.0'
+$script:AppVersion = '2.8.1'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -1620,12 +1620,12 @@ $pgClean.Controls.Add($btnCleanScan)
 $btnCleanGo = New-FlatButton 'Nettoyer la sélection' 240 38 $true
 $btnCleanGo.Location = New-Object System.Drawing.Point(184, 100)
 $pgClean.Controls.Add($btnCleanGo)
-$btnCleanDl = New-FlatButton 'Trier mes téléchargements' 250 38 $false
+$btnCleanDl = New-FlatButton 'Trier mes dossiers' 220 38 $false
 $btnCleanDl.Location = New-Object System.Drawing.Point(434, 100)
 $btnCleanDl.Add_Click({
     Show-CleanTab 'folders'
     $script:BrowseLoaded = $true
-    Load-Folder (Join-Path $env:USERPROFILE 'Downloads')
+    Analyse-Folders
     Select-Recommended
 })
 $pgClean.Controls.Add($btnCleanDl)
@@ -1682,7 +1682,7 @@ function Scan-Clean {
         if ($sum -ge 5GB) { $adv = 'Ça vaut vraiment le coup, lance le nettoyage.' }
         elseif ($sum -ge 1GB) { $adv = 'Ça vaut le coup, lance le nettoyage.' }
         elseif ($sum -ge 200MB) { $adv = 'Un petit nettoyage suffit, sans urgence.' }
-        $script:CleanMsg.Text = ('Tu peux récupérer environ ' + (Format-Size $sum) + ' avec la sélection actuelle. Mon conseil : ' + $adv + ' Refais-le une fois par mois. Pour tes téléchargements, clique sur « Trier mes téléchargements » : je te dis fichier par fichier ce que tu peux supprimer.')
+        $script:CleanMsg.Text = ('Tu peux récupérer environ ' + (Format-Size $sum) + ' avec la sélection actuelle. Mon conseil : ' + $adv + ' Refais-le une fois par mois. Pour tes téléchargements, clique sur « Trier mes dossiers » : je te dis fichier par fichier ce que tu peux supprimer.')
     } finally { $script:Form.Cursor = [System.Windows.Forms.Cursors]::Default }
 }
 
@@ -2041,6 +2041,7 @@ $script:UninstTimer.Add_Tick({
 $script:BrowsePath = ''
 $script:BrowseEntries = @()
 $script:BrowseSort = 'Name'
+$script:BrowseMode = 'folder'
 $script:BrowseDesc = $false
 $script:BrowseLoaded = $false
 $script:BrowseBlock = @($env:windir, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramData, ($env:USERPROFILE + '\AppData')) | Where-Object { $_ }
@@ -2109,23 +2110,38 @@ function New-BrButton([string]$text, [int]$w, [int]$x, [int]$y, [bool]$primary =
     $pgBr.Controls.Add($b)
     return $b
 }
-$btnBrUp   = New-BrButton '↑ Dossier parent' 150 34 96
-$btnBrPc   = New-BrButton 'Ce PC' 90 192 96
-$btnBrDesk = New-BrButton 'Bureau' 100 290 96
-$btnBrDoc  = New-BrButton 'Documents' 120 398 96
-$btnBrDl   = New-BrButton 'Téléchargements' 170 526 96
-$btnBrImg  = New-BrButton 'Images' 100 704 96
-$btnBrVid  = New-BrButton 'Vidéos' 100 812 96
-$btnBrSize = New-BrButton 'Calculer les tailles' 190 34 138
-$btnBrAdv  = New-BrButton 'Sélectionner mes conseils' 250 232 138 $true
-$btnBrDel  = New-BrButton 'Mettre à la Corbeille' 200 490 138
-$btnBrOpen = New-BrButton 'Ouvrir dans Windows' 190 698 138
+# les 3 etapes, dans l'ordre : analyser -> selectionner mes conseils -> corbeille (vert)
+function New-StepButton([string]$text, [int]$x, [bool]$green) {
+    $b = New-FlatButton $text 270 42 (-not $green)
+    $b.Location = New-Object System.Drawing.Point($x, 96)
+    if ($green) {
+        $b.BackColor = $script:C.Good
+        $b.ForeColor = (Rgb 8 30 20)
+        $b.FlatAppearance.BorderColor = $script:C.Good
+        $b.FlatAppearance.MouseOverBackColor = (Rgb 100 238 180)
+    }
+    $pgBr.Controls.Add($b)
+    return $b
+}
+$btnBrScan = New-StepButton '1   Analyser mes dossiers' 34 $false
+$btnBrAdv  = New-StepButton '2   Sélectionner mes conseils' 314 $false
+$btnBrDel  = New-StepButton '3   Mettre à la Corbeille' 594 $true
+# raccourcis d'acces (secondaires)
+$btnBrUp   = New-BrButton '↑ Dossier parent' 150 34 150
+$btnBrPc   = New-BrButton 'Ce PC' 90 192 150
+$btnBrDesk = New-BrButton 'Bureau' 100 290 150
+$btnBrDoc  = New-BrButton 'Documents' 120 398 150
+$btnBrDl   = New-BrButton 'Téléchargements' 170 526 150
+$btnBrImg  = New-BrButton 'Images' 100 704 150
+$btnBrVid  = New-BrButton 'Vidéos' 100 812 150
+$btnBrSize = New-BrButton 'Calculer les tailles' 190 34 190
+$btnBrOpen = New-BrButton 'Ouvrir dans Windows' 190 232 190
 
 $script:BrowsePathLbl = New-Object System.Windows.Forms.Label
 $script:BrowsePathLbl.ForeColor = $script:C.Accent2
 $script:BrowsePathLbl.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 10.5)
 $script:BrowsePathLbl.AutoSize = $false
-$script:BrowsePathLbl.Location = New-Object System.Drawing.Point(36, 182)
+$script:BrowsePathLbl.Location = New-Object System.Drawing.Point(36, 236)
 $script:BrowsePathLbl.Size = New-Object System.Drawing.Size(900, 24)
 $pgBr.Controls.Add($script:BrowsePathLbl)
 
@@ -2142,18 +2158,18 @@ $script:BrowseList.Font = New-Object System.Drawing.Font('Segoe UI', 10.5)
 [void]$script:BrowseList.Columns.Add('Taille', 90)
 [void]$script:BrowseList.Columns.Add('Modifié le', 130)
 [void]$script:BrowseList.Columns.Add('Mon conseil', 340)
-$script:BrowseList.Location = New-Object System.Drawing.Point(34, 210)
-$script:BrowseList.Size = New-Object System.Drawing.Size(900, 330)
+$script:BrowseList.Location = New-Object System.Drawing.Point(34, 262)
+$script:BrowseList.Size = New-Object System.Drawing.Size(900, 280)
 $script:BrowseList.Anchor = 'Top, Left'
 $pgBr.Controls.Add($script:BrowseList)
 
 $script:BrowseMsg = New-Object System.Windows.Forms.Label
 $script:BrowseMsg.ForeColor = $script:C.Muted
 $script:BrowseMsg.Font = New-Object System.Drawing.Font('Segoe UI', 10.5)
-$script:BrowseMsg.Location = New-Object System.Drawing.Point(34, 552)
+$script:BrowseMsg.Location = New-Object System.Drawing.Point(34, 548)
 $script:BrowseMsg.Size = New-Object System.Drawing.Size(900, 50)
 $script:BrowseMsg.Anchor = 'Top, Left'
-$script:BrowseMsg.Text = 'Double-clique sur un dossier pour entrer dedans. Clique sur un titre de colonne pour trier (Taille, Date...).'
+$script:BrowseMsg.Text = 'Fais les 3 étapes dans l''ordre : 1 Analyser, 2 Sélectionner mes conseils, 3 Mettre à la Corbeille. Les boutons du dessous servent à naviguer à la main.'
 $pgBr.Controls.Add($script:BrowseMsg)
 
 function Show-Folder {
@@ -2182,13 +2198,18 @@ function Show-Folder {
     $script:BrowseList.EndUpdate()
     Fit-LastColumn $script:BrowseList
     $where = 'Ce PC'; if ($script:BrowsePath) { $where = $script:BrowsePath }
+    if ($script:BrowseMode -eq 'analysis') { $where = 'Résultat de l''analyse : Téléchargements, Bureau, Documents, Images, Vidéos' }
     $script:BrowsePathLbl.Text = $where
     $nd = @($e | Where-Object { $_.IsDir }).Count
     $rec = @($e | Where-Object { $_.Level -eq 1 })
     $recSize = [double]0
     foreach ($q in $rec) { if ($q.Size -gt 0) { $recSize += $q.Size } }
     $txt = ("$nd dossier(s), " + ($e.Count - $nd) + ' fichier(s). ')
-    if ($rec.Count -gt 0) { $txt += ('Mon conseil : ' + $rec.Count + ' élément(s) à supprimer (' + (Format-Size $recSize) + '), en orange. Clique sur « Sélectionner mes conseils ». ') }
+    if ($script:BrowseMode -eq 'analysis') {
+        if ($e.Count -eq 0) { $txt = 'Rien à supprimer dans tes dossiers principaux : tout est propre.' }
+        else { $txt = ('Mon conseil : ' + $rec.Count + ' élément(s) à supprimer (' + (Format-Size $recSize) + '), en orange. ' + ($e.Count - $rec.Count) + ' autre(s) à vérifier, en beige. Étape suivante : « 2 Sélectionner mes conseils ».') }
+    }
+    elseif ($rec.Count -gt 0) { $txt += ('Mon conseil : ' + $rec.Count + ' élément(s) à supprimer (' + (Format-Size $recSize) + '), en orange. Clique sur « 2 Sélectionner mes conseils ». ') }
     else { $txt += 'Je ne vois rien d''évident à supprimer ici. ' }
     $script:BrowseMsg.Text = $txt
 }
@@ -2222,11 +2243,49 @@ function Load-Folder([string]$path) {
         $script:BrowseMsg.Text = 'Je ne peux pas ouvrir ce dossier (accès refusé ou introuvable).'
         return
     }
+    $script:BrowseMode = 'folder'
     $script:BrowsePath = $path
     $script:BrowseEntries = @($ents)
     Show-Folder
 }
 
+function Get-AnalysisEntries {
+    $targets = @(
+        @('Téléchargements', (Join-Path $env:USERPROFILE 'Downloads')),
+        @('Bureau', [Environment]::GetFolderPath('Desktop')),
+        @('Documents', [Environment]::GetFolderPath('MyDocuments')),
+        @('Images', [Environment]::GetFolderPath('MyPictures')),
+        @('Vidéos', [Environment]::GetFolderPath('MyVideos'))
+    )
+    $all = @(); $seen = @{}
+    foreach ($t in $targets) {
+        if (-not $t[1] -or -not (Test-Path -LiteralPath $t[1])) { continue }
+        $ents = Get-FolderEntries $t[1]
+        if ($null -eq $ents) { continue }
+        foreach ($x in $ents) {
+            if ($x.Level -lt 1 -or $seen.ContainsKey($x.Path)) { continue }
+            $seen[$x.Path] = $true
+            $all += [pscustomobject]@{ Name = ($t[0] + '\' + $x.Name); Path = $x.Path; IsDir = $x.IsDir; Size = $x.Size; Date = $x.Date; Type = $x.Type; Level = $x.Level; Advice = $x.Advice }
+        }
+    }
+    return ,$all
+}
+
+function Analyse-Folders {
+    $script:Form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
+    try {
+        $script:BrowseMsg.Text = 'Analyse de tes dossiers principaux...'
+        $script:BrowseMsg.Refresh()
+        $ents = Get-AnalysisEntries
+        $script:BrowseMode = 'analysis'
+        $script:BrowsePath = ''
+        $script:BrowseEntries = @($ents)
+        $script:BrowseSort = 'Advice'; $script:BrowseDesc = $true
+        Show-Folder
+    } finally { $script:Form.Cursor = [System.Windows.Forms.Cursors]::Default }
+}
+
+$btnBrScan.Add_Click({ Analyse-Folders })
 $btnBrUp.Add_Click({
     if (-not $script:BrowsePath) { return }
     $par = ''
@@ -2273,7 +2332,7 @@ $script:BrowseList.Add_SelectedIndexChanged({
 })
 
 $btnBrSize.Add_Click({
-    if (-not $script:BrowsePath) { $script:BrowseMsg.Text = 'Entre d''abord dans un disque.'; return }
+    if ($script:BrowseMode -ne 'analysis' -and -not $script:BrowsePath) { $script:BrowseMsg.Text = 'Entre d''abord dans un disque.'; return }
     $dirs = @($script:BrowseEntries | Where-Object { $_.IsDir -and $_.Size -lt 0 })
     if ($dirs.Count -eq 0) { $script:BrowseMsg.Text = 'Toutes les tailles sont déjà calculées.'; return }
     $script:Form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
@@ -2326,14 +2385,16 @@ $btnBrDel.Add_Click({
             $ok++
         } catch {}
     }
-    Load-Folder $script:BrowsePath
+    if ($script:BrowseMode -eq 'analysis') { Analyse-Folders } else { Load-Folder $script:BrowsePath }
     $script:BrowseMsg.Text = "$ok élément(s) mis à la Corbeille. " + $script:BrowseMsg.Text
     try { Refresh-Hardware } catch {}
 })
 
 $btnBrOpen.Add_Click({
     try {
-        if ($script:BrowsePath) { Start-Process explorer.exe ('"' + $script:BrowsePath + '"') } else { Start-Process 'shell:MyComputerFolder' }
+        if ($script:BrowseList.SelectedItems.Count -gt 0) { Start-Process explorer.exe ('/select,"' + [string]$script:BrowseList.SelectedItems[0].Tag + '"') }
+        elseif ($script:BrowsePath) { Start-Process explorer.exe ('"' + $script:BrowsePath + '"') }
+        else { Start-Process 'shell:MyComputerFolder' }
     } catch {}
 })
 
@@ -2388,9 +2449,7 @@ function Scan-All {
         $script:HomeMsg.Refresh()
         Scan-Clean
         Scan-Apps
-        $dl = @()
-        $dEnts = Get-FolderEntries (Join-Path $env:USERPROFILE 'Downloads')
-        if ($null -ne $dEnts) { $dl = @($dEnts | Where-Object { $_.Level -eq 1 }) }
+        $dl = @(Get-AnalysisEntries | Where-Object { $_.Level -eq 1 })
         $dlSize = [double]0; foreach ($x in $dl) { if ($x.Size -gt 0) { $dlSize += $x.Size } }
         $l1 = @($script:AppRows | Where-Object { $_.Level -eq 1 })
         $l2 = @($script:AppRows | Where-Object { $_.Level -eq 2 })
@@ -2407,7 +2466,7 @@ function Scan-All {
         }
         if ($l2.Count -gt 0) { Add-HomeRow ("Vérifier $($l2.Count) programme(s) rarement utilisés ou sans trace d'usage") '' 'apps' }
         if ($dl.Count -gt 0) {
-            Add-HomeRow ("Supprimer $($dl.Count) fichier(s) inutiles dans Téléchargements (installeurs déjà installés, doublons...)") (Format-Size $dlSize) 'folders'
+            Add-HomeRow ("Supprimer $($dl.Count) fichier(s) ou dossier(s) inutiles dans tes dossiers (installeurs déjà installés, doublons...)") (Format-Size $dlSize) 'folders'
             $total += $dlSize
         }
         if ($startN -gt 8) { Add-HomeRow ("Vérifier les $startN programmes qui démarrent avec Windows (ça ralentit le démarrage)") '' 'startup' }
@@ -2424,7 +2483,7 @@ function Open-HomeRow {
     switch ($k) {
         'clean' { Show-CleanTab 'clean' }
         'apps' { $script:AppShowAll = $false; Show-CleanTab 'apps'; Show-Apps }
-        'folders' { Show-CleanTab 'folders'; $script:BrowseLoaded = $true; Load-Folder (Join-Path $env:USERPROFILE 'Downloads'); Select-Recommended }
+        'folders' { Show-CleanTab 'folders'; $script:BrowseLoaded = $true; Analyse-Folders; Select-Recommended }
         'startup' { try { Start-Process 'ms-settings:startupapps' } catch {} }
     }
 }
