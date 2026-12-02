@@ -1,1 +1,1 @@
-{"version": "2.4.0", "file": "PCUpdateHub.ps1", "sha256": "46F1A02441EA387B2764EAB852A8BA2BCEFBA62BC2A4D2300F59001BB9CD398C", "notes": "Nouvelle page Nettoyage : libere de la place (temporaires, cache Windows Update, corbeille, vieux telechargements)."}
+{"version": "2.5.0", "file": "PCUpdateHub.ps1", "sha256": "0AEB850A6E5B899D33470E16B7CB03C7DBB5B48B735DFACD1466A27A09A007F4", "notes": "Nouvelle page Programmes : voir ce qui sert ou dort, et desinstaller proprement."}

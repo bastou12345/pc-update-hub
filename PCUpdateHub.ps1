@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.4.0'
+$script:AppVersion = '2.5.0'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -1654,6 +1654,200 @@ $btnCleanGo.Add_Click({
     } finally { $script:Form.Cursor = [System.Windows.Forms.Cursors]::Default }
 })
 
+# ---------- Page : Programmes ----------
+$script:AppProtect = 'Microsoft|Windows|\.NET|WebView2|NVIDIA|AMD |Radeon|Realtek|Intel|GIGABYTE|Gigabyte|Chipset|Driver|PC Update Hub|Visual C\+\+'
+$script:AppRows = @()
+$script:UninstProc = $null
+$script:UninstApp = $null
+
+function Get-AppRoot($loc) {
+    if (-not $loc) { return $null }
+    $l = ([string]$loc).Trim().Trim('"').TrimEnd('\')
+    if ($l -and (Test-Path -LiteralPath $l)) { return $l }
+    return $null
+}
+
+function Get-InstalledApps {
+    $keys = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*')
+    $raw = @(Get-ItemProperty -Path $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -and -not $_.SystemComponent -and -not $_.ParentKeyName -and ($_.UninstallString -or $_.QuietUninstallString) })
+
+    # dernier lancement connu (Windows garde la trace des programmes lances)
+    $last = @{}
+    try {
+        foreach ($f in (Get-ChildItem 'C:\Windows\Prefetch\*.pf' -ErrorAction SilentlyContinue)) {
+            if ($f.Name -match '^(.+)-[0-9A-F]{8}\.pf$') {
+                $n = $Matches[1].ToUpper()
+                if (-not $last.ContainsKey($n) -or $f.LastWriteTime -gt $last[$n]) { $last[$n] = $f.LastWriteTime }
+            }
+        }
+    } catch {}
+    $running = @()
+    try { $running = @(Get-Process -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Path } catch {} } | Where-Object { $_ }) } catch {}
+    $startup = @()
+    foreach ($rk in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run')) {
+        try { $o = Get-ItemProperty $rk -ErrorAction SilentlyContinue; foreach ($p in $o.PSObject.Properties) { if ($p.Name -notmatch '^PS') { $startup += [string]$p.Value } } } catch {}
+    }
+
+    $rows = @(); $seen = @{}
+    foreach ($a in $raw) {
+        $name = [string]$a.DisplayName
+        if ($seen.ContainsKey($name)) { continue }
+        $seen[$name] = $true
+        $root = Get-AppRoot $a.InstallLocation
+        if (-not $root -and $a.DisplayIcon) {
+            $ic = ([string]$a.DisplayIcon -split ',')[0].Trim('"')
+            try { $d = Split-Path -Parent $ic; $root = Get-AppRoot $d } catch {}
+        }
+        $when = $null; $isRun = $false; $atStart = $false
+        if ($root -and $root -notmatch '^[A-Za-z]:\\?$' -and $root -ne $env:windir) {
+            try {
+                foreach ($x in (Get-ChildItem -LiteralPath $root -Filter *.exe -Recurse -Depth 1 -ErrorAction SilentlyContinue)) {
+                    $k = $x.Name.ToUpper()
+                    if ($last.ContainsKey($k) -and (-not $when -or $last[$k] -gt $when)) { $when = $last[$k] }
+                }
+            } catch {}
+            foreach ($rp in $running) { if ($rp.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { $isRun = $true; break } }
+            foreach ($sp in $startup) { if ($sp -like ('*' + $root + '*')) { $atStart = $true; break } }
+        }
+        $state = 'Usage inconnu'; $order = 2
+        if ($isRun) { $state = 'En cours maintenant'; $order = 4 }
+        elseif ($when) {
+            $days = [int]((Get-Date) - $when).TotalDays
+            if ($days -le 30) { $state = "Utilisé il y a $days j"; $order = 3 }
+            elseif ($days -le 180) { $state = "Rarement utilisé ($days j)"; $order = 1 }
+            else { $state = 'Dormant (plus de 6 mois)'; $order = 0 }
+        }
+        $size = 0
+        if ($a.EstimatedSize) { $size = [double]$a.EstimatedSize * 1KB }
+        $cmd = [string]$a.QuietUninstallString
+        if (-not $cmd) { $cmd = [string]$a.UninstallString }
+        $rows += [pscustomobject]@{
+            Name = $name; Size = $size; State = $state; Order = $order; Start = $atStart; Root = $root; Cmd = $cmd
+            Key = [string]$a.PSPath; Protected = ($name -match $script:AppProtect -or [string]$a.Publisher -match 'Microsoft')
+        }
+    }
+    return @($rows | Sort-Object Order, @{ Expression = 'Size'; Descending = $true })
+}
+
+$pgApps = New-Page 'apps'
+New-Heading $pgApps 'Programmes' 'Tout ce qui est installé sur ton PC : ce qui sert, ce qui dort, et tu décides.'
+
+$btnAppsScan = New-FlatButton 'Analyser mes programmes' 260 38 $true
+$btnAppsScan.Location = New-Object System.Drawing.Point(34, 100)
+$pgApps.Controls.Add($btnAppsScan)
+$btnAppsDel = New-FlatButton 'Désinstaller' 160 38 $false
+$btnAppsDel.Location = New-Object System.Drawing.Point(304, 100)
+$pgApps.Controls.Add($btnAppsDel)
+$btnAppsDir = New-FlatButton 'Ouvrir son dossier' 200 38 $false
+$btnAppsDir.Location = New-Object System.Drawing.Point(474, 100)
+$pgApps.Controls.Add($btnAppsDir)
+
+$script:AppList = New-Object System.Windows.Forms.ListView
+$script:AppList.View = 'Details'
+$script:AppList.FullRowSelect = $true
+$script:AppList.HideSelection = $false
+$script:AppList.MultiSelect = $false
+$script:AppList.BorderStyle = 'None'
+$script:AppList.BackColor = $script:C.Card
+$script:AppList.ForeColor = $script:C.Text
+$script:AppList.Font = New-Object System.Drawing.Font('Segoe UI', 10.5)
+[void]$script:AppList.Columns.Add('Programme', 330)
+[void]$script:AppList.Columns.Add('Taille', 90)
+[void]$script:AppList.Columns.Add('Utilisation', 220)
+[void]$script:AppList.Columns.Add('Démarre avec Windows', 170)
+$script:AppList.Location = New-Object System.Drawing.Point(34, 152)
+$script:AppList.Size = New-Object System.Drawing.Size(900, 360)
+$script:AppList.Anchor = 'Top, Left'
+$pgApps.Controls.Add($script:AppList)
+
+$script:AppMsg = New-Object System.Windows.Forms.Label
+$script:AppMsg.Text = 'Clique sur Analyser. Je trie en premier ce qui dort depuis longtemps : ce sont les meilleurs candidats.'
+$script:AppMsg.ForeColor = $script:C.Muted
+$script:AppMsg.Font = New-Object System.Drawing.Font('Segoe UI', 10.5)
+$script:AppMsg.Location = New-Object System.Drawing.Point(34, 526)
+$script:AppMsg.Size = New-Object System.Drawing.Size(900, 60)
+$script:AppMsg.Anchor = 'Top, Left'
+$pgApps.Controls.Add($script:AppMsg)
+
+function Scan-Apps {
+    $script:Form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
+    try {
+        $script:AppMsg.Text = 'Analyse en cours, ça peut prendre une minute...'
+        $script:AppMsg.Refresh()
+        $script:AppRows = @(Get-InstalledApps)
+        $script:AppList.BeginUpdate()
+        $script:AppList.Items.Clear()
+        foreach ($r in $script:AppRows) {
+            $li = New-Object System.Windows.Forms.ListViewItem($r.Name)
+            $sz = '?'; if ($r.Size -gt 0) { $sz = Format-Size $r.Size }
+            [void]$li.SubItems.Add($sz)
+            [void]$li.SubItems.Add($(if ($r.Protected) { $r.State + '  · protégé' } else { $r.State }))
+            [void]$li.SubItems.Add($(if ($r.Start) { 'Oui' } else { '' }))
+            $li.Tag = $r.Name
+            if ($r.Order -eq 0) { $li.ForeColor = $script:C.Warn }
+            elseif ($r.Order -eq 4) { $li.ForeColor = $script:C.Good }
+            [void]$script:AppList.Items.Add($li)
+        }
+        $script:AppList.EndUpdate()
+        $dorm = @($script:AppRows | Where-Object { $_.Order -eq 0 -and -not $_.Protected }).Count
+        $script:AppMsg.Text = ("$($script:AppRows.Count) programmes trouvés. $dorm dorment depuis plus de 6 mois (en orange). Sélectionne-en un pour le désinstaller ou ouvrir son dossier.")
+    } finally { $script:Form.Cursor = [System.Windows.Forms.Cursors]::Default }
+}
+
+function Get-SelectedApp {
+    if ($script:AppList.SelectedItems.Count -eq 0) { return $null }
+    $n = [string]$script:AppList.SelectedItems[0].Tag
+    return ($script:AppRows | Where-Object { $_.Name -eq $n } | Select-Object -First 1)
+}
+
+$btnAppsScan.Add_Click({ Scan-Apps })
+$btnAppsDir.Add_Click({
+    $a = Get-SelectedApp
+    if (-not $a) { $script:AppMsg.Text = 'Sélectionne d''abord un programme.'; return }
+    if ($a.Root) { try { Start-Process explorer.exe $a.Root } catch {} } else { $script:AppMsg.Text = 'Je n''ai pas trouvé son dossier.' }
+})
+$btnAppsDel.Add_Click({
+    $a = Get-SelectedApp
+    if (-not $a) { $script:AppMsg.Text = 'Sélectionne d''abord un programme.'; return }
+    if ($script:UninstProc) { $script:AppMsg.Text = 'Une désinstallation est déjà en cours.'; return }
+    if ($a.Protected) { $script:AppMsg.Text = 'Ce composant est important pour Windows, tes pilotes ou cette appli : je ne propose pas de le supprimer.'; return }
+    $q = 'Désinstaller « ' + $a.Name + ' » ?' + "`n`nJe lance son désinstalleur officiel. Ensuite je regarde s'il reste un dossier et je te propose de le mettre à la Corbeille." + "`n`nTes documents personnels ne sont pas touchés."
+    if ([System.Windows.Forms.MessageBox]::Show($q, 'Désinstaller', 'YesNo', 'Question') -ne 'Yes') { return }
+    try {
+        $script:UninstApp = $a
+        $script:UninstProc = Start-Process -FilePath 'cmd.exe' -ArgumentList ('/c "' + $a.Cmd + '"') -PassThru -WindowStyle Hidden
+        $script:AppMsg.Text = 'Désinstallation de ' + $a.Name + ' en cours... suis la fenêtre du désinstalleur si elle apparaît.'
+        $script:UninstTimer.Start()
+    } catch { $script:UninstProc = $null; $script:AppMsg.Text = 'Impossible de lancer la désinstallation : ' + $_.Exception.Message }
+})
+
+$script:UninstTimer = New-Object System.Windows.Forms.Timer
+$script:UninstTimer.Interval = 1500
+$script:UninstTimer.Add_Tick({
+    if (-not $script:UninstProc -or -not $script:UninstProc.HasExited) { return }
+    $script:UninstTimer.Stop()
+    $a = $script:UninstApp
+    $script:UninstProc = $null; $script:UninstApp = $null
+    Start-Sleep -Milliseconds 800
+    $gone = -not (Test-Path -LiteralPath $a.Key)
+    if (-not $gone) { $script:AppMsg.Text = $a.Name + ' est toujours installé (désinstallation annulée ou refusée).'; return }
+    $msg = $a.Name + ' est désinstallé.'
+    $allowed = @($env:ProgramFiles, ${env:ProgramFiles(x86)}, (Join-Path $env:LOCALAPPDATA 'Programs')) | Where-Object { $_ }
+    $ok = $false
+    if ($a.Root -and (Test-Path -LiteralPath $a.Root)) {
+        foreach ($al in $allowed) { if ($a.Root.StartsWith($al + '\', [StringComparison]::OrdinalIgnoreCase)) { $ok = $true } }
+    }
+    if ($ok) {
+        $q2 = 'Il reste le dossier :' + "`n" + $a.Root + "`n`nLe mettre à la Corbeille pour un nettoyage complet ?"
+        if ([System.Windows.Forms.MessageBox]::Show($q2, 'Nettoyage complet', 'YesNo', 'Question') -eq 'Yes') {
+            try { Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($a.Root, 'OnlyErrorDialogs', 'SendToRecycleBin'); $msg += ' Dossier restant mis à la Corbeille.' } catch {}
+        }
+    }
+    Scan-Apps
+    $script:AppMsg.Text = $msg + ' ' + $script:AppMsg.Text
+    try { Refresh-Hardware } catch {}
+})
+
 # ---------- Page : Materiel ----------
 $pgHw = New-Page 'hardware'
 New-Heading $pgHw 'Matériel' 'Le détail complet de ta configuration.'
@@ -1842,8 +2036,9 @@ New-NavButton 'Tableau de bord' 'dash' 110
 New-NavButton 'Logiciels' 'soft' 160
 New-NavButton 'Pilotes' 'drivers' 210
 New-NavButton 'Matériel' 'hardware' 260
-New-NavButton 'Nettoyage' 'clean' 310
-New-NavButton 'Paramètres' 'settings' 360
+New-NavButton 'Programmes' 'apps' 310
+New-NavButton 'Nettoyage' 'clean' 360
+New-NavButton 'Paramètres' 'settings' 410
 
 
 
@@ -1871,7 +2066,7 @@ function Set-DarkChrome {
         [void][Win32.Dwm]::DwmSetWindowAttribute($h, 36, [ref]$txt, 4)
     } catch {}
     try {
-        $targets = @($script:ListView, $script:CleanList, $script:LogBox, $script:HwBox, $script:Content)
+        $targets = @($script:ListView, $script:CleanList, $script:AppList, $script:LogBox, $script:HwBox, $script:Content)
         foreach ($k in $script:Pages.Keys) { $targets += $script:Pages[$k] }
         foreach ($c in $targets) {
             if ($c) { [void][Win32.Dwm]::SetWindowTheme($c.Handle, 'DarkMode_Explorer', $null) }
@@ -1893,6 +2088,8 @@ function Update-Layout {
     $btnTech.Left = 34 + $w - $btnTech.Width
     $script:HwBox.Width = $w
     $script:CleanList.Width = $w
+    $script:AppList.Width = $w
+    $script:AppMsg.Width = $w
     $script:CleanMsg.Width = $w
     $script:DriverMsg.Width = $w
     $drvFlow.MaximumSize = New-Object System.Drawing.Size($w, 0)
@@ -2157,7 +2354,7 @@ $script:Form.Add_FormClosing({
         return
     }
     try {
-        $script:JobTimer.Stop(); $script:NetTimer.Stop(); $script:AnimTimer.Stop(); $script:CycleTimer.Stop(); $script:FirstTimer.Stop()
+        $script:UninstTimer.Stop(); $script:JobTimer.Stop(); $script:NetTimer.Stop(); $script:AnimTimer.Stop(); $script:CycleTimer.Stop(); $script:FirstTimer.Stop()
         if ($script:Current -and $script:Current.Proc -and -not $script:Current.Proc.HasExited) { $script:Current.Proc.Kill() }
     } catch {}
     try { $script:Tray.Visible = $false; $script:Tray.Dispose() } catch {}
