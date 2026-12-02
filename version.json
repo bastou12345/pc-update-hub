@@ -1,6 +1,6 @@
 {
-  "version": "2.1.0",
+  "version": "2.1.1",
   "file": "PCUpdateHub.ps1",
-  "sha256": "99390C50C2671CFDD6D2C8B50CE88603E5CD300BA9794D9C68370F8CEE4C882D",
-  "notes": "Pilotes : lecture des versions installées, comparaison avec les dernières et téléchargement direct dans chaque case."
+  "sha256": "BDDFB6BF6703E3CCE6452F0E5F193140AFA3694CE5F05E27B640D87B67A7567B",
+  "notes": "Correction de la comparaison du pilote réseau et de la mise en page des cases Pilotes."
 }

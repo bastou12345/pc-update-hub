@@ -4,7 +4,7 @@
 #  a jour tout seul depuis GitHub.
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
-$script:AppVersion = '2.1.0'
+$script:AppVersion = '2.1.1'
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
 
@@ -1056,6 +1056,16 @@ function Compare-DriverVersion([string]$kind, [string]$installed, [string]$lates
         if ($r -gt 0) { return 1 }
         return 0
     }
+    if ($kind -eq 'lan') {
+        # Realtek : Windows affiche un prefixe different (ex. 1168.29.50.202) de celui du site (11.29.50.0202) : on compare les 3 derniers groupes
+        $ga = @(($installed -split '\.') | Select-Object -Last 3 | ForEach-Object { [long]($_ -replace '[^0-9]', '0') })
+        $gb = @(($latest -split '\.') | Select-Object -Last 3 | ForEach-Object { [long]($_ -replace '[^0-9]', '0') })
+        for ($i = 0; $i -lt [Math]::Min($ga.Count, $gb.Count); $i++) {
+            if ($ga[$i] -lt $gb[$i]) { return -1 }
+            if ($ga[$i] -gt $gb[$i]) { return 1 }
+        }
+        return 0
+    }
     $ka = Get-VerKey $installed
     $kb = Get-VerKey $latest
     if ($ka -eq '' -or $kb -eq '') { return $null }
@@ -1223,12 +1233,12 @@ $drvFlow.AutoScroll = $true
 $pgDrv.Controls.Add($drvFlow)
 
 function New-DriverCard([string]$key, [string]$title) {
-    $c = New-Card 420 140 $title 'Clique sur Analyser mes pilotes' 11.5
-    $c.Tag.Reserve = 56
+    $c = New-Card 420 150 $title 'Clique sur Analyser mes pilotes' 11.5
+    $c.Tag.Reserve = 50
     $c.Tag.Color = $script:C.Muted
     $b = New-FlatButton 'Télécharger' 270 36 $true
     $b.Tag = $key
-    $b.Location = New-Object System.Drawing.Point(18, 96)
+    $b.Location = New-Object System.Drawing.Point(18, 106)
     $b.Add_Click({ param($s, $e) Open-DriverDownload ([string]$s.Tag) })
     $c.Controls.Add($b)
     $c.Tag.Button = $b
