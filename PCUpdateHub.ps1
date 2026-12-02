@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.2.1'
+$script:AppVersion = '2.2.2'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -953,6 +953,7 @@ function New-Page([string]$key) {
     $p.Dock = 'Fill'
     $p.BackColor = $script:C.Bg
     $p.Padding = New-Object System.Windows.Forms.Padding(34, 28, 34, 16)
+    $p.AutoScroll = $true
     $p.Visible = $false
     $script:Content.Controls.Add($p)
     $script:Pages[$key] = $p
@@ -999,11 +1000,13 @@ $script:ActionButtons += $btnHeroAll
 
 $tiles = New-Object System.Windows.Forms.FlowLayoutPanel
 $tiles.Location = New-Object System.Drawing.Point(34, 244)
-$tiles.Size = New-Object System.Drawing.Size(900, 320)
-$tiles.Anchor = 'Top, Left, Right, Bottom'
+$tiles.Size = New-Object System.Drawing.Size(860, 120)
+$tiles.Anchor = 'Top, Left'
 $tiles.BackColor = $script:C.Bg
 $tiles.WrapContents = $true
-$tiles.AutoScroll = $true
+$tiles.AutoSize = $true
+$tiles.AutoSizeMode = 'GrowAndShrink'
+$tiles.AutoScroll = $false
 $pgDash.Controls.Add($tiles)
 
 $script:TileCpu   = New-Card 262 112 'Processeur' '...' 10.5
@@ -1068,7 +1071,7 @@ $script:ListView.Font = New-Object System.Drawing.Font('Segoe UI', 10)
 [void]$script:ListView.Columns.Add('État', 170)
 $script:ListView.Location = New-Object System.Drawing.Point(34, 152)
 $script:ListView.Size = New-Object System.Drawing.Size(900, 250)
-$script:ListView.Anchor = 'Top, Left, Right'
+$script:ListView.Anchor = 'Top, Left'
 $pgSoft.Controls.Add($script:ListView)
 
 $logLbl = New-Object System.Windows.Forms.Label
@@ -1077,13 +1080,13 @@ $logLbl.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 11)
 $logLbl.ForeColor = $script:C.Muted
 $logLbl.AutoSize = $true
 $logLbl.Location = New-Object System.Drawing.Point(34, 414)
-$logLbl.Anchor = 'Left, Bottom'
+$logLbl.Anchor = 'Top, Left'
 $pgSoft.Controls.Add($logLbl)
 
 $script:FeedPanel = New-Object BufferedPanel
 $script:FeedPanel.Location = New-Object System.Drawing.Point(34, 442)
 $script:FeedPanel.Size = New-Object System.Drawing.Size(900, 150)
-$script:FeedPanel.Anchor = 'Top, Bottom, Left, Right'
+$script:FeedPanel.Anchor = 'Top, Left'
 $script:FeedPanel.BackColor = $script:C.Bg
 $script:FeedPanel.Add_Paint({
     param($s, $e)
@@ -1132,14 +1135,14 @@ $script:LogBox.ForeColor = (Rgb 190 240 210)
 $script:LogBox.BorderStyle = 'None'
 $script:LogBox.Location = New-Object System.Drawing.Point(34, 442)
 $script:LogBox.Size = New-Object System.Drawing.Size(900, 150)
-$script:LogBox.Anchor = 'Top, Bottom, Left, Right'
+$script:LogBox.Anchor = 'Top, Left'
 $script:LogBox.Visible = $false
 $pgSoft.Controls.Add($script:LogBox)
 
 $btnTech = New-FlatButton 'Détails techniques' 170 28 $false
 $btnTech.Font = New-Object System.Drawing.Font('Segoe UI', 9)
 $btnTech.Location = New-Object System.Drawing.Point(764, 410)
-$btnTech.Anchor = 'Right, Bottom'
+$btnTech.Anchor = 'Top, Left'
 $btnTech.Add_Click({
     if ($script:LogBox.Visible) {
         $script:LogBox.Visible = $false
@@ -1369,17 +1372,19 @@ $btnDrvScan.Add_Click({ Scan-Drivers })
 $pgDrv.Controls.Add($btnDrvScan)
 
 $drvFlow = New-Object System.Windows.Forms.FlowLayoutPanel
-$drvFlow.Location = New-Object System.Drawing.Point(34, 152)
-$drvFlow.Size = New-Object System.Drawing.Size(900, 430)
-$drvFlow.Anchor = 'Top, Left, Right, Bottom'
+$drvFlow.Location = New-Object System.Drawing.Point(34, 206)
+$drvFlow.Size = New-Object System.Drawing.Size(860, 220)
+$drvFlow.Anchor = 'Top, Left'
 $drvFlow.BackColor = $script:C.Bg
 $drvFlow.WrapContents = $true
-$drvFlow.AutoScroll = $true
+$drvFlow.AutoSize = $true
+$drvFlow.AutoSizeMode = 'GrowAndShrink'
+$drvFlow.AutoScroll = $false
 $pgDrv.Controls.Add($drvFlow)
 
 function New-DriverCard([string]$key, [string]$title) {
     $c = New-Object BufferedPanel
-    $c.Size = New-Object System.Drawing.Size(420, 208)
+    $c.Size = New-Object System.Drawing.Size(420, 218)
     $c.Margin = New-Object System.Windows.Forms.Padding(0, 0, 16, 16)
     $c.BackColor = $script:C.Bg
     $c.Tag = @{ Title = $title; Status = 'En attente d''analyse'; Color = $script:C.Muted; Advice = ''; Versions = ''; Meta = ''; Button = $null }
@@ -1407,16 +1412,16 @@ function New-DriverCard([string]$key, [string]$title) {
         $g.DrawString([string]$t.Status, $fStatus, $bStatus, 18, 34)
         if ($t.Advice) {
             $g.DrawString('Mon conseil', $fLab, $bAcc, 18, 66)
-            $rect = New-Object System.Drawing.RectangleF(18, 83, ($s.Width - 36), 46)
+            $rect = New-Object System.Drawing.RectangleF(18, 83, ($s.Width - 36), 54)
             $g.DrawString([string]$t.Advice, $fAdv, $bAdv, $rect)
         }
-        $g.DrawString([string]$t.Versions, $fSmall, $bMuted, 18, 134)
-        $g.DrawString([string]$t.Meta, $fSmall, $bMuted, 18, 150)
+        $g.DrawString([string]$t.Versions, $fSmall, $bMuted, 18, 142)
+        $g.DrawString([string]$t.Meta, $fSmall, $bMuted, 18, 158)
         foreach ($o in @($path, $fill, $pen, $fTitle, $fStatus, $fLab, $fAdv, $fSmall, $bMuted, $bStatus, $bAcc, $bAdv)) { $o.Dispose() }
     })
     $b = New-FlatButton 'Télécharger' 270 34 $true
     $b.Tag = $key
-    $b.Location = New-Object System.Drawing.Point(18, 168)
+    $b.Location = New-Object System.Drawing.Point(18, 178)
     $b.Add_Click({ param($s, $e) Open-DriverDownload ([string]$s.Tag) })
     $c.Controls.Add($b)
     $c.Tag.Button = $b
@@ -1434,9 +1439,9 @@ $script:DriverMsg = New-Object System.Windows.Forms.Label
 $script:DriverMsg.Text = ''
 $script:DriverMsg.ForeColor = $script:C.Muted
 $script:DriverMsg.Font = New-Object System.Drawing.Font('Segoe UI', 10)
-$script:DriverMsg.Location = New-Object System.Drawing.Point(34, 590)
-$script:DriverMsg.Size = New-Object System.Drawing.Size(880, 64)
-$script:DriverMsg.Anchor = 'Left, Right, Bottom'
+$script:DriverMsg.Location = New-Object System.Drawing.Point(34, 150)
+$script:DriverMsg.Size = New-Object System.Drawing.Size(860, 48)
+$script:DriverMsg.Anchor = 'Top, Left'
 $pgDrv.Controls.Add($script:DriverMsg)
 
 # ---------- Page : Materiel ----------
@@ -1453,7 +1458,7 @@ $script:HwBox.ForeColor = $script:C.Text
 $script:HwBox.BorderStyle = 'None'
 $script:HwBox.Location = New-Object System.Drawing.Point(34, 150)
 $script:HwBox.Size = New-Object System.Drawing.Size(900, 300)
-$script:HwBox.Anchor = 'Top, Left, Right'
+$script:HwBox.Anchor = 'Top, Left'
 $pgHw.Controls.Add($script:HwBox)
 
 $btnRefresh = New-FlatButton 'Actualiser' 140 38 $false
@@ -1629,6 +1634,36 @@ New-NavButton 'Pilotes' 'drivers' 210
 New-NavButton 'Matériel' 'hardware' 260
 New-NavButton 'Paramètres' 'settings' 310
 
+
+
+# ============================================================
+#  MISE EN PAGE ADAPTATIVE (les cases passent à la ligne, la page défile)
+# ============================================================
+function Set-CardsWidth($flow, [int]$total, [int]$minW) {
+    $avail = $total - 6
+    $cols = [Math]::Max(1, [int][Math]::Floor($avail / ($minW + 16)))
+    $cw = [int][Math]::Floor($avail / $cols) - 16
+    foreach ($c in $flow.Controls) { $c.Width = $cw }
+}
+
+function Update-Layout {
+    if (-not $script:Content) { return }
+    $w = [Math]::Max(560, $script:Content.ClientSize.Width - 68 - [System.Windows.Forms.SystemInformation]::VerticalScrollBarWidth)
+    $script:HeroCard.Width = $w
+    $btnHeroAll.Left = $w - 18 - 190
+    $btnHeroScan.Left = $w - 18 - 190 - 14 - 150
+    $tiles.MaximumSize = New-Object System.Drawing.Size($w, 0)
+    Set-CardsWidth $tiles $w 250
+    $script:ListView.Width = $w
+    $script:FeedPanel.Width = $w
+    $script:LogBox.Width = $w
+    $btnTech.Left = 34 + $w - $btnTech.Width
+    $script:HwBox.Width = $w
+    $script:DriverMsg.Width = $w
+    $drvFlow.MaximumSize = New-Object System.Drawing.Size($w, 0)
+    Set-CardsWidth $drvFlow $w 400
+}
+$script:Content.Add_Resize({ Update-Layout })
 
 # ============================================================
 #  PASTILLE, ICONE PRES DE L'HORLOGE, SURVEILLANCE AUTOMATIQUE
@@ -1827,6 +1862,7 @@ $script:FirstTimer.Add_Tick({
 #  DEMARRAGE
 # ============================================================
 $script:Form.Add_Shown({
+    Update-Layout
     if ($script:Bg) {
         $script:Form.Hide()
         $script:Form.Opacity = 1

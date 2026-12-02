@@ -1,6 +1,6 @@
 {
-  "version": "2.2.1",
+  "version": "2.2.2",
   "file": "PCUpdateHub.ps1",
-  "sha256": "44B386DD8C77CE30080F51748DE3F7EB047F5C2B8A8934698198C51C44C1EFAC",
-  "notes": "Lancement sans fenêtre PowerShell avec l'exe, démarrage automatique via l'exe."
+  "sha256": "0DF5EBA5E73976D03E7023F434BC975D7BD449B9EB1D33486DDADE4A1EF00FDE",
+  "notes": "Mise en page adaptative : les cases passent à la ligne et la page défile au lieu d'être coupées."
 }
