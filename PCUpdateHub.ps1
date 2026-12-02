@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.5.1'
+$script:AppVersion = '2.5.2'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -2014,6 +2014,23 @@ $btnCheckApp = New-FlatButton "Vérifier les mises à jour de l'application" 380
 $btnCheckApp.Location = New-Object System.Drawing.Point(36, 322)
 $btnCheckApp.Add_Click({ Start-AppCheck $true })
 $pgSet.Controls.Add($btnCheckApp)
+
+$btnPin = New-FlatButton 'Épingler à la barre des tâches' 300 40 $false
+$btnPin.Location = New-Object System.Drawing.Point(430, 322)
+$btnPin.Add_Click({
+    $msg = "Windows 11 interdit aux programmes de s'épingler tout seuls : c'est toi qui valides, mais c'est rapide.`n`n" +
+           "Le plus simple :`n1. Fais un clic droit sur l'icône de PC Update Hub dans la barre des tâches (en bas, elle est ouverte en ce moment).`n2. Clique sur « Épingler à la barre des tâches ».`n`n" +
+           "Autre méthode : clic droit sur le raccourci du Bureau, puis « Afficher plus d'options » > « Épingler à la barre des tâches ».`n`nJe te montre le raccourci du Bureau maintenant ?"
+    $ans = [System.Windows.Forms.MessageBox]::Show($msg, 'Épingler à la barre des tâches', 'YesNo', 'Information')
+    if ($ans -eq 'Yes') {
+        try {
+            $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'PC Update Hub.lnk'
+            if (Test-Path -LiteralPath $lnk) { Start-Process explorer.exe ('/select,"' + $lnk + '"') }
+            else { $x = Get-LauncherExe; if ($x) { Start-Process explorer.exe ('/select,"' + $x + '"') } }
+        } catch {}
+    }
+})
+$pgSet.Controls.Add($btnPin)
 
 $about = New-Object System.Windows.Forms.Label
 $about.Text = ("Version installée : {0}`r`nSource des mises à jour : {1}`r`nDonnées : {2}" -f $script:AppVersion, $script:RepoRawUrl, $script:DataDir)

@@ -1,1 +1,1 @@
-{"version": "2.5.1", "file": "PCUpdateHub.ps1", "sha256": "32C00F26E56282B60199356AF2B0E981DCF351C5FC337B70C9D235E6C55D4C6D", "notes": "Conseils par programme et apres nettoyage, bouton Au demarrage."}
+{"version": "2.5.2", "file": "PCUpdateHub.ps1", "sha256": "ED785C2D30D40E09143CCD631D1AB385ABEE1CD13B1FD4BE298FB1FD8BA2E42F", "notes": "Bouton pour epingler a la barre des taches."}
