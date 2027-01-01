@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.13.3'
+$script:AppVersion = '2.13.4'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -2999,10 +2999,18 @@ $script:SpaceMsg.Location = New-Object System.Drawing.Point(34, ($ry2 + 430))
 $script:SpaceMsg.Size = New-Object System.Drawing.Size(900, 60)
 $script:SpaceMsg.Text = 'Choisis un disque puis clique sur « Analyser ce disque » : je liste ses dossiers du plus gros au plus petit. Double-clique sur un dossier pour voir ce qu''il contient.'
 $pgSpace.Controls.Add($script:SpaceMsg)
+$script:SpaceProg = New-Object System.Windows.Forms.ProgressBar
+$script:SpaceProg.Style = 'Marquee'
+$script:SpaceProg.MarqueeAnimationSpeed = 30
+$script:SpaceProg.Location = New-Object System.Drawing.Point(34, ($ry2 + 423))
+$script:SpaceProg.Size = New-Object System.Drawing.Size(900, 7)
+$script:SpaceProg.Visible = $false
+$pgSpace.Controls.Add($script:SpaceProg)
 
 function Set-SpaceBusy([bool]$busy) {
     $script:SpaceBusy = $busy
     $btnSpStop.Enabled = $busy
+    if ($script:SpaceProg) { $script:SpaceProg.Visible = $busy }
     foreach ($b in @($btnSpScan, $btnSpBig, $btnSpUp, $btnSpOpen, $btnSpDel, $btnSpQuick, $btnSpWin, $btnSpZip, $btnSpCompact, $btnSpSmart, $btnSpUndo)) { $b.Enabled = -not $busy }
     $script:SpaceCombo.Enabled = -not $busy
     if ($busy) { $script:Form.Cursor = [System.Windows.Forms.Cursors]::AppStarting } else { $script:Form.Cursor = [System.Windows.Forms.Cursors]::Default }
@@ -3705,6 +3713,7 @@ function Update-Layout {
     $script:BrowsePathLbl.Width = $w
     $script:SpaceList.Width = $w
     $script:SpaceMsg.Width = $w
+    $script:SpaceProg.Width = $w
     $script:SpacePathLbl.Width = $w
     $script:DrivePanel.Width = $w
     Fit-LastColumn $script:SpaceList
