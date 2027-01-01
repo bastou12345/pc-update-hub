@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.13.7'
+$script:AppVersion = '2.14.0'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -2959,14 +2959,15 @@ $btnSpStop = New-SpaceButton 'Arrêter' 100 564 $ry $false
 $btnSpStop.Enabled = $false
 $btnSpQuick = New-SpaceButton 'Fichiers temporaires et Corbeille' 270 674 $ry $false
 $ry2 = $ry + 46
-$btnSpUp   = New-SpaceButton '↑ Dossier parent' 160 34 $ry2 $false
-$btnSpOpen = New-SpaceButton 'Ouvrir dans Windows' 200 204 $ry2 $false
-$btnSpDel  = New-SpaceButton 'Mettre à la Corbeille' 240 414 $ry2 $false
+$btnSpUp   = New-SpaceButton '↑ Dossier parent' 150 34 $ry2 $false
+$btnSpOpen = New-SpaceButton 'Ouvrir dans Windows' 190 194 $ry2 $false
+$btnSpDel  = New-SpaceButton 'Mettre à la Corbeille' 220 394 $ry2 $false
 $btnSpDel.BackColor = $script:C.Good
 $btnSpDel.ForeColor = (Rgb 8 30 20)
 $btnSpDel.FlatAppearance.BorderColor = $script:C.Good
 $btnSpDel.FlatAppearance.MouseOverBackColor = (Rgb 100 238 180)
-$btnSpWin = New-SpaceButton 'Nettoyage de disque Windows' 260 664 $ry2 $false
+$btnSpWin = New-SpaceButton 'Nettoyage Windows' 170 624 $ry2 $false
+$btnSpProj = New-SpaceButton 'Nettoyer mes projets' 200 804 $ry2 $false
 
 $script:SpacePathLbl = New-Object System.Windows.Forms.Label
 $script:SpacePathLbl.ForeColor = $script:C.Accent2
@@ -3018,7 +3019,7 @@ function Set-SpaceBusy([bool]$busy) {
         $script:Indeter = $false; $script:Progress = 100
         Set-Status 'Espace disque : terminé' 'Résultat affiché dans la liste.'
     }
-    foreach ($b in @($btnSpScan, $btnSpBig, $btnSpUp, $btnSpOpen, $btnSpDel, $btnSpQuick, $btnSpWin, $btnSpZip, $btnSpCompact, $btnSpSmart, $btnSpUndo)) { $b.Enabled = -not $busy }
+    foreach ($b in @($btnSpScan, $btnSpBig, $btnSpUp, $btnSpOpen, $btnSpDel, $btnSpQuick, $btnSpWin, $btnSpProj, $btnSpZip, $btnSpCompact, $btnSpSmart, $btnSpUndo)) { $b.Enabled = -not $busy }
     $script:SpaceCombo.Enabled = -not $busy
     if ($busy) { $script:Form.Cursor = [System.Windows.Forms.Cursors]::AppStarting } else { $script:Form.Cursor = [System.Windows.Forms.Cursors]::Default }
 }
@@ -3176,6 +3177,97 @@ function Find-BigFiles {
         $script:SpaceMsg.Text = 'La recherche a rencontré un problème.'
     } finally { Set-SpaceBusy $false }
 }
+
+# ---------- Nettoyage des projets : caches et dossiers que les outils recréent tout seuls ----------
+function Find-ProjectJunk {
+    if ($script:SpaceBusy) { return }
+    $script:SpaceCancel = $false
+    Set-SpaceBusy $true
+    $res = New-Object System.Collections.ArrayList
+    try {
+        $script:SpaceMode = 'projects'
+        $script:SpacePath = ''
+        $script:SpacePathLbl.Text = 'Nettoyage de tes projets : caches et dossiers recréés automatiquement (tu valides avant)'
+        $script:SpaceList.Items.Clear()
+        $script:SpaceEntries = @()
+        $skipRx = 'GameTrad|\\OneDrive|mtb-carto-work|\\\.git$'
+        $roots = New-Object System.Collections.Generic.List[string]
+        foreach ($r in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('MyDocuments'), (Join-Path $env:USERPROFILE 'Downloads'))) {
+            if ($r -and (Test-Path -LiteralPath $r) -and ($r -notmatch $skipRx)) { $roots.Add($r) }
+        }
+        foreach ($dv in $script:SpaceDrives) {
+            try {
+                foreach ($t in (New-Object System.IO.DirectoryInfo $dv.Name).GetDirectories()) {
+                    if ($t.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }
+                    if ($t.Name -match '^(\$|System Volume|Recovery|Windows|Program|Users|PerfLogs|inetpub|AMD|Config\.Msi|Intel|Documents and Settings)') { continue }
+                    if ($t.FullName -match $skipRx) { continue }
+                    $roots.Add($t.FullName)
+                }
+            } catch {}
+        }
+        # caches connus dans ton profil
+        $targets = New-Object System.Collections.ArrayList
+        foreach ($c in @(@((Join-Path $env:USERPROFILE '.npm\_cacache'), 'Cache npm : se recrée tout seul, sans risque'), @((Join-Path $env:USERPROFILE '.gradle\caches'), 'Cache Gradle (Android) : se recrée au prochain build, sans risque'))) {
+            if (Test-Path -LiteralPath $c[0]) { [void]$targets.Add(@($c[0], $true, $c[1])) }
+        }
+        $stack = New-Object System.Collections.Generic.Stack[string]
+        foreach ($r in $roots) { $stack.Push($r) }
+        $n = 0
+        while ($stack.Count -gt 0 -and $targets.Count -lt 1500) {
+            if ($script:SpaceCancel) { break }
+            $d = $stack.Pop()
+            try {
+                $di = New-Object System.IO.DirectoryInfo $d
+                $subs = @($di.GetDirectories())
+                $isUnreal = (@($di.GetFiles('*.uproject')).Count -gt 0)
+                $isNode = (Test-Path -LiteralPath (Join-Path $d 'package.json'))
+                foreach ($sd in $subs) {
+                    if ($sd.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }
+                    $nm = $sd.Name
+                    $fp = $sd.FullName
+                    if ($fp -match $skipRx -or (Test-SpaceNoDelete $fp)) { continue }
+                    if ($nm -eq 'node_modules') { [void]$targets.Add(@($fp, $true, 'Dépendances du projet : se réinstallent avec « npm install », sans risque')); continue }
+                    if ($isUnreal -and $nm -match '^(Saved|Intermediate|DerivedDataCache)$') { [void]$targets.Add(@($fp, $true, 'Cache Unreal : se recrée tout seul (ferme l''éditeur avant)')); continue }
+                    if ($isNode -and $nm -match '^(dist|build)$') { [void]$targets.Add(@($fp, $true, 'Dossier généré par le projet : à vérifier, puis sans risque')); continue }
+                    if ($nm -match '^(\.git|\.svn)$') { continue }
+                    $stack.Push($fp)
+                }
+                foreach ($f in @($di.GetFiles('*.*'))) {
+                    if ($f.Extension -match '^\.(apk|aab)$' -and $f.Length -ge 1MB -and ((Get-Date) - $f.LastWriteTime).TotalDays -gt 30) {
+                        [void]$targets.Add(@($f.FullName, $false, 'Ancien fichier Android (plus de 30 jours) : à supprimer si déjà publié'))
+                    }
+                }
+            } catch {}
+            $n++
+            if (($n % 50) -eq 0) { $script:SpaceMsg.Text = 'Je cherche les caches de tes projets : ' + $d; [System.Windows.Forms.Application]::DoEvents() }
+        }
+        $i = 0
+        foreach ($tg in $targets) {
+            if ($script:SpaceCancel) { break }
+            $i++
+            $script:SpaceMsg.Text = "Mesure $i/$($targets.Count) : " + $tg[0]
+            [System.Windows.Forms.Application]::DoEvents()
+            $sz = [double]0
+            try {
+                if ($tg[1]) { $szr = @(Get-DirBytes $tg[0]); if ($szr.Count -gt 0) { $sz = [double]$szr[$szr.Count - 1] }; if ($sz -lt 0) { break } }
+                else { $sz = [double](New-Object System.IO.FileInfo $tg[0]).Length }
+            } catch { continue }
+            if ($sz -lt 1MB) { continue }
+            [void]$res.Add([pscustomobject]@{ Name = $tg[0]; Path = $tg[0]; IsDir = [bool]$tg[1]; Size = $sz; Advice = [string]$tg[2] })
+            $script:SpaceEntries = @($res)
+            Show-SpaceList
+        }
+        $script:SpaceEntries = @($res)
+        Show-SpaceList
+        $tot = [double]0; foreach ($x in $res) { $tot += $x.Size }
+        if ($script:SpaceCancel) { $script:SpaceMsg.Text = 'Recherche arrêtée : résultat partiel (' + (Format-Size $tot) + ').' }
+        elseif ($res.Count -eq 0) { $script:SpaceMsg.Text = 'Je n''ai rien trouvé de régénérable dans tes dossiers de projets.' }
+        else { $script:SpaceMsg.Text = "$($res.Count) élément(s), environ " + (Format-Size $tot) + ' récupérables. Sélectionne ce que tu veux (Ctrl + clic) puis « Mettre à la Corbeille ». Aucun original n''est proposé.' }
+    } catch {
+        $script:SpaceMsg.Text = 'La recherche a rencontré un problème : ' + $_.Exception.Message
+    } finally { Set-SpaceBusy $false }
+}
+$btnSpProj.Add_Click({ Find-ProjectJunk })
 
 $btnSpScan.Add_Click({
     if ($script:SpaceCombo.SelectedIndex -lt 0) { return }

@@ -1,1 +1,1 @@
-{"version": "2.13.7", "file": "PCUpdateHub.ps1", "sha256": "4EDC798E9043F125BEBA04A2C9595B061F13CA44C3D5D48BA90712C363F685DD", "notes": "Espace disque : corrige l'erreur sur les dossiers de plus de 2 Go."}
+{"version": "2.14.0", "file": "PCUpdateHub.ps1", "sha256": "27A89C0B4B6C07FF550A361CD46F3A1C2F27666208040FC5633459D4C0BFBEA6", "notes": "Espace disque : bouton Nettoyer mes projets (node_modules, caches npm/gradle/Unreal, anciens apk/aab), avec confirmation avant Corbeille."}
