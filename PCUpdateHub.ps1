@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.15.2'
+$script:AppVersion = '2.15.3'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -3287,7 +3287,7 @@ $btnSpProj.Add_Click({ Find-ProjectJunk })
 # ============================================================
 $script:ClaudeInfo = @{}
 $script:ClaudeLog = Join-Path $script:DataDir 'tri-claude.log'
-$script:ClaudeNever = 'GameTrad|sauvegarde|\\bike2[12]$|ComfyUI_windows_portable|\\Epic Games|\\Android\\Sdk|\\\.git$|\\mtbe-ia$|\\final$|\\\.android$|\\UnrealProjects$'
+$script:ClaudeNever = 'GameTrad|sauvegarde|\\bike(5|12|13|15|18|20|21|22)$|mv6_(enduro|vttae)|\\config$|plaques|ComfyUI_windows_portable|\\Epic Games|\\Android\\Sdk|\\\.git$|\\mtbe-ia$|\\final$|\\\.android$|\\UnrealProjects$'
 $script:ClaudeAppRx = 'Smart Backup'
 
 function Write-ClaudeLog([string]$line) {
@@ -3347,31 +3347,40 @@ function Get-ClaudeCatalog([bool]$bikesDone) {
     & $add (Join-Path $up '.npm\_cacache') 'ok' 'Cache npm : se recrée tout seul.' $false 'trash'
     & $add (Join-Path $up '.gradle\caches') 'ok' 'Cache Gradle (Android) : se recrée au prochain build.' $false 'trash'
     & $add (Join-Path $up '.android\cache') 'ok' 'Cache Android : se recrée tout seul.' $false 'trash'
-    & $add (Join-Path $up '.android\avd') 'care' 'Émulateurs Android : à recréer si besoin, tes réglages seront perdus.' $false 'trash'
-    & $add (Join-Path $up '.cache\huggingface') 'care' 'Modèles IA en cache : se retéléchargent, mais c''est long.' $false 'trash'
-    & $add (Join-Path $la 'UnrealEngine') 'care' 'Caches et journaux Unreal : se recréent (ferme Unreal avant).' $true 'trash'
+    & $add (Join-Path $up '.android\avd') 'care' 'Émulateurs Android : supprimable si tu n''utilises pas d''émulateur.' $false 'trash'
+    & $add (Join-Path $up '.cache\huggingface') 'care' 'Modèles des outils traduction, voix, 3D (pas ComfyUI) : supprimable, sauf si tu utilises les voix Piper.' $false 'trash'
+    & $add (Join-Path $la 'UnrealEngine') 'care' 'À ATTENDRE : le rendu Unreal tourne jusqu''à environ 18 h 35. Ensuite supprimable (il se recrée).' $true 'trash'
     $ue = Join-Path $sd 'UnrealProjects'
-    & $add (Join-Path $ue 'CoachMTBE\Intermediate') 'care' 'Fichiers intermédiaires Unreal : se recréent (ferme Unreal avant).' $true 'trash'
+    & $add (Join-Path $ue 'CoachMTBE\Intermediate') 'care' 'À ATTENDRE : rendu Unreal en cours jusqu''à environ 18 h 35. Ensuite supprimable.' $true 'trash'
     & $add (Join-Path $ue 'CoachMTBE\DerivedDataCache') 'care' 'Cache Unreal : se recrée, mais le 1er lancement sera plus long.' $true 'trash'
     $rd = Join-Path $ue 'renders'
+    $delRx = '^(mv5_cadence.*|comp_v[34].*|comp_full.*|leo3d_xc_v2_backup|p5_.*|b3_.*|s19_beauty)$'
+    $renderAdv = 'Séquence de rendu dont la vidéo finale est en ligne : supprimable (confirmé par ton projet MTB Explorer). Unreal doit être fermé.'
     if (Test-Path -LiteralPath $rd) {
-        try { foreach ($x in (New-Object System.IO.DirectoryInfo $rd).GetDirectories()) { if ($x.Name -ine 'final') { & $add $x.FullName 'care' 'Rendu Unreal intermédiaire : garde « final ». À supprimer seulement si la vidéo finale est livrée.' $true 'trash' } } } catch {}
-        try { foreach ($x in (New-Object System.IO.DirectoryInfo $rd).GetFiles()) { & $add $x.FullName 'care' 'Rendu Unreal intermédiaire : à supprimer seulement si la vidéo finale est livrée.' $true 'trash' } } catch {}
+        try {
+            foreach ($x in (New-Object System.IO.DirectoryInfo $rd).GetDirectories()) {
+                if ($x.Name -match $delRx) { & $add $x.FullName 'del' $renderAdv $true 'trash' }
+                elseif ($x.Name -ieq 'leo3d_xc') {
+                    try { foreach ($y in $x.GetDirectories()) { if ($y.Name -match $delRx) { & $add $y.FullName 'del' $renderAdv $true 'trash' } } } catch {}
+                }
+            }
+        } catch {}
     }
     $userRoots = @($up, [Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('MyDocuments'), $sd) | Where-Object { $_ -and ($_ -notmatch 'OneDrive') }
     foreach ($cw in @(Find-NamedDir 'mtb-carto-work' $userRoots)) {
-        & $add (Join-Path $cw 'data') 'care' 'Données cartographiques : se re-téléchargent. Les sauvegardes ne sont jamais touchées.' $false 'trash'
-        & $add (Join-Path $cw 'dem-cache') 'care' 'Cache de relief : se recrée.' $false 'trash'
+        & $add (Join-Path $cw 'data') 'care' 'EN DERNIER : régénérable (OSM/IGN, sans clé) mais plusieurs heures de retéléchargement. Les sauvegardes ne sont jamais touchées.' $false 'trash'
+        & $add (Join-Path $cw 'dem-cache') 'care' 'EN DERNIER : régénérable mais plusieurs heures de retéléchargement.' $false 'trash'
     }
     foreach ($rc in @(Find-NamedDir 'Roue.caree.mtb' $userRoots)) {
         & $add (Join-Path $rc 'node_modules') 'ok' 'Dépendances du projet : se réinstallent avec « npm install ».' $false 'trash'
     }
-    if ($bikesDone -and (Test-Path -LiteralPath $mt)) {
+    if (Test-Path -LiteralPath $mt) {
         try {
             foreach ($b in (New-Object System.IO.DirectoryInfo $mt).GetDirectories()) {
                 if ($b.Name -match '^bike(\d+)$') {
                     $num = [int]$Matches[1]
-                    if ($num -ge 2 -and $num -le 20) { & $add $b.FullName 'care' ('Essai vidéo ' + $b.Name + ' : à supprimer seulement si la vidéo finale est livrée et sauvegardée.') $true 'trash' }
+                    if ($num -in @(2, 3, 4, 6, 7, 8, 9, 16, 17, 19)) { & $add $b.FullName 'del' ('Essai vidéo ' + $b.Name + ' : une copie existe dans la bibliothèque du projet MTB Explorer. Supprimable.') $true 'trash' }
+                    elseif ($num -in @(10, 11, 14)) { & $add $b.FullName 'care' ('Essai vidéo ' + $b.Name + ' : ouvre-le et vérifie que ses fichiers mp4 sont bien dans la bibliothèque avant de supprimer.') $true 'trash' }
                 }
             }
         } catch {}
@@ -3396,7 +3405,7 @@ function Find-ClaudeSort {
     try {
         $script:SpaceMode = 'claude'
         $script:SpacePath = ''
-        $script:SpacePathLbl.Text = 'Tri de Claude : seulement ce qui existe vraiment sur ce PC. Les lignes « SÛR » sont déjà cochées.'
+        $script:SpacePathLbl.Text = 'Tri de Claude : seulement ce qui existe sur ce PC. « SÛR » est déjà coché ; « SUPPRIMABLE » à cocher toi-même ; « PRUDENCE » à attendre ou vérifier.'
         $script:SpaceList.Items.Clear()
         $script:SpaceEntries = @()
         $script:ClaudeInfo = @{}
@@ -3418,7 +3427,7 @@ function Find-ClaudeSort {
                 } else { $sz = [double](New-Object System.IO.FileInfo $e.Path).Length }
             } catch { continue }
             if ($sz -lt 5MB) { continue }
-            $lbl = 'SÛR : '; if ($e.Cat -eq 'care') { $lbl = 'PRUDENCE : ' }
+            $lbl = 'SÛR : '; if ($e.Cat -eq 'care') { $lbl = 'PRUDENCE : ' } elseif ($e.Cat -eq 'del') { $lbl = 'SUPPRIMABLE : ' }
             $isDir = (Test-Path -LiteralPath $e.Path -PathType Container)
             $script:ClaudeInfo[$e.Path.ToLower()] = @{ Cat = $e.Cat; Idle = $e.Idle; Kind = $e.Kind; Size = $sz }
             [void]$res.Add([pscustomobject]@{ Name = $e.Path; Path = $e.Path; IsDir = $isDir; Size = $sz; Advice = ($lbl + $e.Advice) })
@@ -3427,17 +3436,17 @@ function Find-ClaudeSort {
         }
         $script:SpaceEntries = @($res)
         Show-SpaceList
-        $okSz = [double]0; $careSz = [double]0
+        $okSz = [double]0; $careSz = [double]0; $delSz = [double]0
         foreach ($x in $res) {
             $inf = $script:ClaudeInfo[([string]$x.Path).ToLower()]
-            if ($inf.Cat -eq 'ok') { $okSz += $x.Size } else { $careSz += $x.Size }
+            if ($inf.Cat -eq 'ok') { $okSz += $x.Size } elseif ($inf.Cat -eq 'del') { $delSz += $x.Size } else { $careSz += $x.Size }
         }
         foreach ($li in $script:SpaceList.Items) {
             $inf = $script:ClaudeInfo[([string]$li.Tag).ToLower()]
             if ($inf -and $inf.Cat -eq 'ok') { $li.Selected = $true }
         }
         if ($res.Count -eq 0) { $script:SpaceMsg.Text = 'Je n''ai rien trouvé de ma liste sur ce PC : tout est déjà propre.' }
-        else { $script:SpaceMsg.Text = 'SÛR (déjà coché) : ' + (Format-Size $okSz) + '. PRUDENCE (non coché, à valider toi-même) : ' + (Format-Size $careSz) + '. Vérifie la liste, puis « Mettre à la Corbeille ». Aucun original n''est proposé.' }
+        else { $script:SpaceMsg.Text = 'SÛR (coché) : ' + (Format-Size $okSz) + '. SUPPRIMABLE (à cocher toi-même) : ' + (Format-Size $delSz) + '. PRUDENCE : ' + (Format-Size $careSz) + '. Vérifie, puis « Mettre à la Corbeille ». Aucun original n''est proposé.' }
     } catch {
         $script:SpaceMsg.Text = 'Le tri a rencontré un problème : ' + $_.Exception.Message
     } finally { Set-SpaceBusy $false }
@@ -3509,6 +3518,7 @@ $script:ClaudeBikeChk.Text = 'Mes vidéos finales sont livrées (propose bike2 �
 $script:ClaudeBikeChk.ForeColor = $script:C.Muted
 $script:ClaudeBikeChk.Font = New-Object System.Drawing.Font('Segoe UI', 9.5)
 $script:ClaudeBikeChk.AutoSize = $true
+$script:ClaudeBikeChk.Visible = $false
 $script:ClaudeBikeChk.Location = New-Object System.Drawing.Point(560, ($ry2 + 93))
 $pgSpace.Controls.Add($script:ClaudeBikeChk)
 
