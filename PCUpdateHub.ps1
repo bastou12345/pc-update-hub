@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.13.0'
+$script:AppVersion = '2.13.1'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -3320,12 +3320,16 @@ public static class NtfsCompress {
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     static extern uint GetCompressedFileSizeW(string f, out uint high);
     // on = true : compresse (sans perte) ; false : decompresse. Echoue si le fichier est ouvert ailleurs.
+    public static int LastError = 0;
     public static bool Set(string path, bool on) {
+        LastError = 0;
         using (SafeFileHandle h = CreateFile(path, 0xC0000000u, 1u, IntPtr.Zero, 3u, 0u, IntPtr.Zero)) {
-            if (h.IsInvalid) return false;
+            if (h.IsInvalid) { LastError = Marshal.GetLastWin32Error(); return false; }
             ushort fmt = (ushort)(on ? 1 : 0);
             int ret;
-            return DeviceIoControl(h, 0x9C040u, ref fmt, 2, IntPtr.Zero, 0, out ret, IntPtr.Zero);
+            bool r = DeviceIoControl(h, 0x9C040u, ref fmt, 2, IntPtr.Zero, 0, out ret, IntPtr.Zero);
+            if (!r) LastError = Marshal.GetLastWin32Error();
+            return r;
         }
     }
     // taille reellement occupee sur le disque
@@ -3438,6 +3442,7 @@ function Invoke-SmartCompact {
     $script:SpaceCancel = $false
     Set-SpaceBusy $true
     $ok = 0; $skip = 0; $gain = [double]0; $i = 0
+    $why = @{}
     $freeBefore = [double]0
     try { $freeBefore = [double](New-Object System.IO.DriveInfo $env:SystemDrive).AvailableFreeSpace } catch {}
     try {
@@ -3453,8 +3458,18 @@ function Invoke-SmartCompact {
                 $mtime = $fi.LastWriteTime
                 $before = [NtfsCompress]::DiskSize($p)
                 $h1 = Get-FileSha $p
-                if ($before -lt 0 -or -not $h1) { $skip++; Write-CompactLog ("IGNORE|0|0||" + $p); continue }
-                if (-not [NtfsCompress]::Set($p, $true)) { $skip++; Write-CompactLog ("IGNORE|0|0||" + $p); continue }
+                if ($before -lt 0 -or -not $h1) { $skip++; $why['lecture impossible'] = 1 + [int]$why['lecture impossible']; Write-CompactLog ("IGNORE|0|0||" + $p); continue }
+                if (-not [NtfsCompress]::Set($p, $true)) {
+                    $skip++
+                    $code = [NtfsCompress]::LastError
+                    $lbl = "Windows refuse (code $code)"
+                    if ($code -eq 32 -or $code -eq 33) { $lbl = 'fichier ouvert par un autre programme' }
+                    elseif ($code -eq 5) { $lbl = 'accès refusé' }
+                    elseif ($code -eq 1 -or $code -eq 50 -or $code -eq 396 -or $code -eq 390 -or $code -eq 382) { $lbl = 'non compressible (fichier OneDrive ou disque non NTFS)' }
+                    $why[$lbl] = 1 + [int]$why[$lbl]
+                    Write-CompactLog ("IGNORE|0|0||" + $p + " [code $code]")
+                    continue
+                }
                 $after = [NtfsCompress]::DiskSize($p)
                 $h2 = Get-FileSha $p
                 $fi.Refresh()
@@ -3464,6 +3479,8 @@ function Invoke-SmartCompact {
                     [void][NtfsCompress]::Set($p, $false)
                     try { $fi.LastWriteTime = $mtime } catch {}
                     $skip++
+                    $lbl2 = 'gain trop faible, remis comme avant'; if ($bad) { $lbl2 = 'contenu différent, remis comme avant' }
+                    $why[$lbl2] = 1 + [int]$why[$lbl2]
                     if ($bad) { Write-CompactLog ("ANNULE_CONTENU|$before|$after|$h1|" + $p) } else { Write-CompactLog ("REMIS|$before|$after|$h1|" + $p) }
                     continue
                 }
@@ -3478,7 +3495,9 @@ function Invoke-SmartCompact {
     $script:SpaceDrives = @(Get-SpaceDrives)
     $script:DrivePanel.Invalidate()
     $pre = ''; if ($script:SpaceCancel) { $pre = 'Arrêté à ta demande. ' }
-    $script:SpaceMsg.Text = $pre + "$ok fichier(s) compressé(s), $skip ignoré(s) ou remis comme avant. Place gagnée (vérifiée fichier par fichier) : " + (Format-Size $gain) + '. Rien n''a été perdu. Journal : ' + $script:CompactLog
+    $detail = ''
+    if ($skip -gt 0 -and $why.Count -gt 0) { $detail = ' Raisons : ' + ((@($why.Keys) | ForEach-Object { "$($why[$_]) " + $_ }) -join ' ; ') + '.' }
+    $script:SpaceMsg.Text = $pre + "$ok fichier(s) compressé(s), $skip ignoré(s) ou remis comme avant.$detail Place gagnée (vérifiée fichier par fichier) : " + (Format-Size $gain) + '. Rien n''a été perdu. Journal : ' + $script:CompactLog
 }
 
 function Undo-SmartCompact {

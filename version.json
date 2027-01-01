@@ -1,1 +1,1 @@
-{"version": "2.13.0", "file": "PCUpdateHub.ps1", "sha256": "61ABF14947EA9495FC67B03C9E7B7DD7F7F78832231FD15FF98C83FDE6654556", "notes": "Nouvel onglet Tous mes logiciels : programmes et applications du Microsoft Store, recherche, tri par nom/taille/usage, composants systeme masques, confirmation avant chaque desinstallation."}
+{"version": "2.13.1", "file": "PCUpdateHub.ps1", "sha256": "6D3F5655624FC0998EE0C8089005C25855818D98F2B3F2D05507DFE68145EBA2", "notes": "Compactage : le resultat explique maintenant pourquoi des fichiers sont ignores."}
