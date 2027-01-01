@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.12.1'
+$script:AppVersion = '2.13.0'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -1597,7 +1597,7 @@ $script:CleanTabBtns = @()
 $script:CleanTabs = @{}
 $script:TabPanels = @()
 $tx = 34
-foreach ($td in @(@('home', 'Mes conseils', 150), @('clean', 'Fichiers inutiles', 170), @('apps', 'Programmes', 150), @('folders', 'Mes dossiers', 150))) {
+foreach ($td in @(@('home', 'Mes conseils', 150), @('clean', 'Fichiers inutiles', 170), @('apps', 'Tous mes logiciels', 210), @('folders', 'Mes dossiers', 150))) {
     $tb = New-FlatButton $td[1] $td[2] 34 $false
     $tb.Location = New-Object System.Drawing.Point($tx, 92)
     $tb.Tag = $td[0]
@@ -1631,6 +1631,7 @@ function Show-CleanTab([string]$key) {
         if ([string]$b.Tag -eq $key) { $b.BackColor = $script:C.Accent; $b.FlatAppearance.BorderColor = $script:C.Accent }
         else { $b.BackColor = (Rgb 38 42 60); $b.FlatAppearance.BorderColor = $script:C.CardBorder }
     }
+    if ($key -eq 'apps' -and -not $script:AppScanned) { $script:AppScanned = $true; try { Scan-Apps } catch {} }
     if ($key -eq 'folders' -and -not $script:BrowseLoaded) { $script:BrowseLoaded = $true; Load-Folder (Join-Path $env:USERPROFILE 'Downloads') }
 }
 
@@ -1747,7 +1748,11 @@ $btnCleanGo.Add_Click({
 $script:AppProtect = 'Microsoft|Windows|\.NET|WebView2|NVIDIA|AMD |Radeon|Realtek|Intel|GIGABYTE|Gigabyte|Chipset|Driver|PC Update Hub|Visual C\+\+'
 $script:AppComponent = 'Service|Common Components|Runtime|Redistributable|Control Panels?|Helper|Component|Plug-?in|Framework|SDK|Updater|Bridge|Agent|Codec|Toolkit|Extension|Connector|Bundle|Support'
 $script:AppRows = @()
-$script:AppShowAll = $false
+$script:AppShowAll = $true
+$script:AppShowSys = $false
+$script:AppSort = ''
+$script:AppSortDesc = $false
+$script:AppScanned = $false
 $script:UninstProc = $null
 $script:UninstApp = $null
 
@@ -1909,6 +1914,31 @@ function Get-InstalledApps {
             Start = $atStart; Root = $root; Cmd = $cmd; Key = [string]$a.PSPath; Protected = $isProt
         }
     }
+    # Applications du Microsoft Store (celles de ton compte, sans les composants techniques)
+    try {
+        $sysStore = '^(Microsoft\.(Windows|Store|DesktopAppInstaller|VCLibs|NET|UI\.Xaml|WindowsAppRuntime|SecHealthUI|AAD|AccountsControl|Win32WebViewHost|LockApp|CredDialogHost|BioEnrollment|ECApp|AsyncTextService|XboxGameCallableUI|XboxIdentityProvider|MicrosoftEdge|Edge)|Windows\.|MicrosoftWindows\.|NcsiUwp|c5e2524a)'
+        $have = @{}
+        foreach ($r0 in $rows) { $have[([string]$r0.Name).ToLower()] = $true }
+        foreach ($pk in @(Get-AppxPackage -ErrorAction Stop | Where-Object { -not $_.IsFramework -and -not $_.IsResourcePackage -and -not $_.NonRemovable -and $_.SignatureKind -eq 'Store' })) {
+            $pn = [string]$pk.Name
+            $full = [string]$pk.PackageFullName
+            if ($full -notmatch '^[A-Za-z0-9._~-]+$') { continue }
+            $disp = ($pn -creplace '^[^.]+\.', '') -creplace '([a-z])([A-Z])', '$1 $2'
+            $disp = $disp.Trim()
+            if (-not $disp) { $disp = $pn }
+            $disp = $disp + ' (Microsoft Store)'
+            if ($have.ContainsKey($disp.ToLower())) { continue }
+            $have[$disp.ToLower()] = $true
+            $isSys = ($pn -match $sysStore)
+            $adv = 'Application du Microsoft Store : désinstalle-la si tu ne t''en sers plus (tu pourras la réinstaller depuis le Store).'
+            if ($isSys) { $adv = 'Composant de Windows : ne pas toucher.' }
+            $rows += [pscustomobject]@{
+                Name = $disp; Size = [double]0; When = $null; State = 'Microsoft Store'; Level = 0; Advice = $adv; Running = $false
+                Start = $false; Root = $null; Cmd = ('powershell.exe -NoProfile -WindowStyle Hidden -Command Remove-AppxPackage -Package ' + $full)
+                Key = ('appx:' + $pn); Protected = $isSys; Kind = 'store'; PkgName = $pn
+            }
+        }
+    } catch {}
     return @($rows | Sort-Object @{ Expression = 'Level'; Descending = $true }, @{ Expression = 'Size'; Descending = $true })
 }
 
@@ -1942,13 +1972,36 @@ $script:AppList.Font = New-Object System.Drawing.Font('Segoe UI', 10.5)
 [void]$script:AppList.Columns.Add('Dernier usage', 140)
 [void]$script:AppList.Columns.Add('Démarrage', 90)
 [void]$script:AppList.Columns.Add('Mon conseil', 320)
-$script:AppList.Location = New-Object System.Drawing.Point(34, 152)
-$script:AppList.Size = New-Object System.Drawing.Size(900, 360)
+$script:AppList.Location = New-Object System.Drawing.Point(34, 192)
+$script:AppList.Size = New-Object System.Drawing.Size(900, 322)
 $script:AppList.Anchor = 'Top, Left'
 $pgApps.Controls.Add($script:AppList)
 
+$lblAppSearch = New-Object System.Windows.Forms.Label
+$lblAppSearch.Text = 'Rechercher :'
+$lblAppSearch.ForeColor = $script:C.Muted
+$lblAppSearch.Font = New-Object System.Drawing.Font('Segoe UI', 10.5)
+$lblAppSearch.AutoSize = $true
+$lblAppSearch.Location = New-Object System.Drawing.Point(34, 156)
+$pgApps.Controls.Add($lblAppSearch)
+$script:AppSearch = New-Object System.Windows.Forms.TextBox
+$script:AppSearch.Font = New-Object System.Drawing.Font('Segoe UI', 10.5)
+$script:AppSearch.BackColor = $script:C.Card
+$script:AppSearch.ForeColor = $script:C.Text
+$script:AppSearch.BorderStyle = 'FixedSingle'
+$script:AppSearch.Location = New-Object System.Drawing.Point(132, 153)
+$script:AppSearch.Size = New-Object System.Drawing.Size(260, 28)
+$pgApps.Controls.Add($script:AppSearch)
+$script:AppSysCheck = New-Object System.Windows.Forms.CheckBox
+$script:AppSysCheck.Text = 'Afficher aussi les composants système'
+$script:AppSysCheck.ForeColor = $script:C.Muted
+$script:AppSysCheck.Font = New-Object System.Drawing.Font('Segoe UI', 10)
+$script:AppSysCheck.AutoSize = $true
+$script:AppSysCheck.Location = New-Object System.Drawing.Point(420, 156)
+$pgApps.Controls.Add($script:AppSysCheck)
+
 $script:AppMsg = New-Object System.Windows.Forms.Label
-$script:AppMsg.Text = 'Clique sur Analyser : je te montre les programmes que je te conseille de désinstaller.'
+$script:AppMsg.Text = 'Clique sur Analyser : je liste tous tes logiciels (programmes et applications du Microsoft Store). Les composants système sont masqués. Utilise la recherche ou clique sur un titre de colonne pour trier.'
 $script:AppMsg.ForeColor = $script:C.Muted
 $script:AppMsg.Font = New-Object System.Drawing.Font('Segoe UI', 10.5)
 $script:AppMsg.Location = New-Object System.Drawing.Point(34, 526)
@@ -1958,10 +2011,20 @@ $pgApps.Controls.Add($script:AppMsg)
 
 function Show-Apps {
     $rows = @($script:AppRows)
+    if (-not $script:AppShowSys) { $rows = @($rows | Where-Object { -not $_.Protected }) }
     $rec = @($rows | Where-Object { $_.Level -ge 1 })
     $auto = $false
     if (-not $script:AppShowAll) {
         if ($rec.Count -gt 0) { $rows = $rec } else { $auto = $true }
+    }
+    $flt = ''
+    if ($script:AppSearch) { $flt = $script:AppSearch.Text.Trim() }
+    if ($flt) { $rows = @($rows | Where-Object { ([string]$_.Name).IndexOf($flt, [StringComparison]::OrdinalIgnoreCase) -ge 0 }) }
+    $desc = [bool]$script:AppSortDesc
+    switch ($script:AppSort) {
+        'Name' { $rows = @($rows | Sort-Object @{ Expression = { $_.Name }; Descending = $desc }) }
+        'Size' { $rows = @($rows | Sort-Object @{ Expression = { $_.Size }; Descending = $desc }) }
+        'When' { $rows = @($rows | Sort-Object @{ Expression = { if ($_.When) { $_.When } else { [datetime]::MinValue } }; Descending = $desc }) }
     }
     $btnAppsFilter.Text = $(if ($script:AppShowAll -or $auto) { 'Mes conseils' } else { 'Voir tous' })
     $script:AppList.BeginUpdate()
@@ -2016,6 +2079,16 @@ $btnAppsFilter.Add_Click({
     Show-Apps
 })
 $btnAppsStart.Add_Click({ try { Start-Process 'ms-settings:startupapps' } catch {} })
+$script:AppSearch.Add_TextChanged({ Show-Apps })
+$script:AppSysCheck.Add_CheckedChanged({ $script:AppShowSys = $script:AppSysCheck.Checked; Show-Apps })
+$script:AppList.Add_ColumnClick({
+    param($s, $e)
+    $key = ''
+    if ($e.Column -eq 0) { $key = 'Name' } elseif ($e.Column -eq 1) { $key = 'Size' } elseif ($e.Column -eq 2) { $key = 'When' } else { return }
+    if ($script:AppSort -eq $key) { $script:AppSortDesc = -not $script:AppSortDesc }
+    else { $script:AppSort = $key; $script:AppSortDesc = ($key -ne 'Name') }
+    Show-Apps
+})
 $script:AppList.Add_SelectedIndexChanged({
     $a = Get-SelectedApp
     if ($a) { $script:AppMsg.Text = $a.Name + ' - ' + $a.Advice }
@@ -2064,7 +2137,8 @@ $script:UninstTimer.Add_Tick({
     $a = $script:UninstApp
     $script:UninstProc = $null; $script:UninstApp = $null
     Start-Sleep -Milliseconds 800
-    $gone = -not (Test-Path -LiteralPath $a.Key)
+    if ([string]$a.Kind -eq 'store') { $gone = -not (@(Get-AppxPackage -Name $a.PkgName -ErrorAction SilentlyContinue).Count -gt 0) }
+    else { $gone = -not (Test-Path -LiteralPath $a.Key) }
     $msg = $a.Name + ' est toujours installé (désinstallation annulée ou refusée).'
     if ($gone) {
         $msg = $a.Name + ' est désinstallé.'
