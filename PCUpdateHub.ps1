@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.12.0'
+$script:AppVersion = '2.12.1'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -2821,7 +2821,7 @@ function Get-SpaceDrives {
             }
         }
     } catch {}
-    return ,$l
+    return $l
 }
 $script:SpaceDrives = @(Get-SpaceDrives)
 $driveRows = [Math]::Max(1, [Math]::Min(4, $script:SpaceDrives.Count))
@@ -3347,7 +3347,7 @@ function Invoke-SmartCompact {
         $script:SpaceMode = 'compact'
         $script:SpacePath = ''
         $script:SpacePathLbl.Text = 'Compactage conseillé : documents et fichiers qui se compressent bien (sans perte)'
-        $cands = @(Get-CompactCandidates)
+        $cands = @(Get-CompactCandidates | ForEach-Object { $_ })
         $script:SpaceEntries = @($cands | ForEach-Object { [pscustomobject]@{ Name = $_.Path; Path = $_.Path; IsDir = $false; Size = $_.Size; Advice = ('Gain estimé : ' + (Format-Size $_.Gain)) } })
         Show-SpaceList
     } catch { $script:SpaceMsg.Text = 'La recherche a rencontré un problème.' }

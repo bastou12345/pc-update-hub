@@ -1,1 +1,1 @@
-{"version": "2.12.0", "file": "PCUpdateHub.ps1", "sha256": "3B92E6A4D18EA6558994575A45B5EE34078872FB57F93E07F59C57E0C18F5F44", "notes": "Espace disque : bouton Compacter pour moi (compression sans perte, verifiee, journal) et bouton Annuler le compactage."}
+{"version": "2.12.1", "file": "PCUpdateHub.ps1", "sha256": "4F6132FBA40266B512FC4CC7FD5FABF663EFF64622D4FAB3B3F094FE912207C7", "notes": "Correction : le bouton Compacter pour moi et la suppression depuis Espace disque ne plantent plus (erreur op_Addition)."}
