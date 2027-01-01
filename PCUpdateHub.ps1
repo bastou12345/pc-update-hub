@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.13.4'
+$script:AppVersion = '2.13.5'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -329,7 +329,7 @@ function Set-Status([string]$text, [string]$sub = '') {
 function Paint-Banner($g, [int]$W, [int]$H) {
     $g.SmoothingMode = 'AntiAlias'
     $g.TextRenderingHint = 'ClearTypeGridFit'
-    $active = ($script:Busy -or $script:AppBusy)
+    $active = ($script:Busy -or $script:AppBusy -or $script:SpaceBusy)
 
     $bgBrush = New-Object System.Drawing.SolidBrush $script:C.Banner
     $g.FillRectangle($bgBrush, 0, 0, $W, $H)
@@ -3010,7 +3010,14 @@ $pgSpace.Controls.Add($script:SpaceProg)
 function Set-SpaceBusy([bool]$busy) {
     $script:SpaceBusy = $busy
     $btnSpStop.Enabled = $busy
-    if ($script:SpaceProg) { $script:SpaceProg.Visible = $busy }
+    if ($busy) {
+        $script:Indeter = $true; $script:Progress = 0
+        Set-Status 'Espace disque : travail en cours...' 'Patiente, ça peut prendre quelques minutes. Tu peux cliquer sur Arrêter.'
+        if ($script:AnimTimer) { $script:AnimTimer.Start() }
+    } else {
+        $script:Indeter = $false; $script:Progress = 100
+        Set-Status 'Espace disque : terminé' 'Résultat affiché dans la liste.'
+    }
     foreach ($b in @($btnSpScan, $btnSpBig, $btnSpUp, $btnSpOpen, $btnSpDel, $btnSpQuick, $btnSpWin, $btnSpZip, $btnSpCompact, $btnSpSmart, $btnSpUndo)) { $b.Enabled = -not $busy }
     $script:SpaceCombo.Enabled = -not $busy
     if ($busy) { $script:Form.Cursor = [System.Windows.Forms.Cursors]::AppStarting } else { $script:Form.Cursor = [System.Windows.Forms.Cursors]::Default }
@@ -3901,7 +3908,7 @@ $script:NetTimer.Add_Tick({ Handle-NetTick })
 $script:AnimTimer = New-Object System.Windows.Forms.Timer
 $script:AnimTimer.Interval = 33
 $script:AnimTimer.Add_Tick({
-    if ($script:Busy -or $script:AppBusy) {
+    if ($script:Busy -or $script:AppBusy -or $script:SpaceBusy) {
         if ($script:Form.Visible -and $script:Form.WindowState -ne 'Minimized') {
             $script:Phase = [single](($script:Phase + 8) % [Math]::Max(100, $script:Banner.Width))
             $script:Banner.Invalidate()

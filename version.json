@@ -1,1 +1,1 @@
-{"version": "2.13.4", "file": "PCUpdateHub.ps1", "sha256": "BAB8CD382FB6ADD0DB265C4F2976D65A988246ABD3DFBD0BA02046CE63E6B34C", "notes": "Espace disque : barre de progression pendant les analyses."}
+{"version": "2.13.5", "file": "PCUpdateHub.ps1", "sha256": "AC87C685516738BBFE94E12AE497379F662D9519A9F92FB1FBE459235EE89D54", "notes": "Espace disque : la barre de progression est maintenant dans la barre du bas."}
