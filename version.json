@@ -1,1 +1,1 @@
-{"version": "2.15.3", "file": "PCUpdateHub.ps1", "sha256": "6F1D859AD6E2EF57516EEC25DE57AC31E82ECDDB94835FC99E98739C872E38B8", "notes": "Tri de Claude : verdicts confirmes par les projets (SUR, SUPPRIMABLE, PRUDENCE), rendus et essais bike tries, Unreal a attendre."}
+{"version": "2.15.4", "file": "PCUpdateHub.ps1", "sha256": "9C158981C080085D492DBB582886933B564FDAA99DC1E2218AE7C7E4BA0D17A0", "notes": "Tri de Claude : verification par empreinte des videos d'essai, comp_v4/comp_full/s19 proteges, essais sans copie cloud en prudence."}

@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.15.3'
+$script:AppVersion = '2.15.4'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -3287,7 +3287,7 @@ $btnSpProj.Add_Click({ Find-ProjectJunk })
 # ============================================================
 $script:ClaudeInfo = @{}
 $script:ClaudeLog = Join-Path $script:DataDir 'tri-claude.log'
-$script:ClaudeNever = 'GameTrad|sauvegarde|\\bike(5|12|13|15|18|20|21|22)$|mv6_(enduro|vttae)|\\config$|plaques|ComfyUI_windows_portable|\\Epic Games|\\Android\\Sdk|\\\.git$|\\mtbe-ia$|\\final$|\\\.android$|\\UnrealProjects$'
+$script:ClaudeNever = 'GameTrad|sauvegarde|\\bike(5|12|13|15|17|18|19|20|21|22)$|mv6_(enduro|vttae)|\\config$|plaques|comp_v4|comp_full|s19_(beauty|empty)|test10-diff-x8|test11-diff-x8-zoom-bord|test12-carre|test12-diff-x8|test16-carre|\\Roue\.caree\.mtb$|ComfyUI_windows_portable|\\Epic Games|\\Android\\Sdk|\\\.git$|\\mtbe-ia$|\\final$|\\\.android$|\\UnrealProjects$'
 $script:ClaudeAppRx = 'Smart Backup'
 
 function Write-ClaudeLog([string]$line) {
@@ -3354,12 +3354,14 @@ function Get-ClaudeCatalog([bool]$bikesDone) {
     & $add (Join-Path $ue 'CoachMTBE\Intermediate') 'care' 'À ATTENDRE : rendu Unreal en cours jusqu''à environ 18 h 35. Ensuite supprimable.' $true 'trash'
     & $add (Join-Path $ue 'CoachMTBE\DerivedDataCache') 'care' 'Cache Unreal : se recrée, mais le 1er lancement sera plus long.' $true 'trash'
     $rd = Join-Path $ue 'renders'
-    $delRx = '^(mv5_cadence.*|comp_v[34].*|comp_full.*|leo3d_xc_v2_backup|p5_.*|b3_.*|s19_beauty)$'
+    $delRx = '^(mv5_cadence.*|comp_v3.*|leo3d_xc_v2_backup)$'
+    $careRx = '^(p5_.*|b3_.*)$'
     $renderAdv = 'Séquence de rendu dont la vidéo finale est en ligne : supprimable (confirmé par ton projet MTB Explorer). Unreal doit être fermé.'
     if (Test-Path -LiteralPath $rd) {
         try {
             foreach ($x in (New-Object System.IO.DirectoryInfo $rd).GetDirectories()) {
                 if ($x.Name -match $delRx) { & $add $x.FullName 'del' $renderAdv $true 'trash' }
+                elseif ($x.Name -match $careRx) { & $add $x.FullName 'care' 'Rendu intermédiaire (environ 6 Go avec les b3) : seulement si les vidéos finales sont livrées. Unreal doit être fermé.' $true 'trash' }
                 elseif ($x.Name -ieq 'leo3d_xc') {
                     try { foreach ($y in $x.GetDirectories()) { if ($y.Name -match $delRx) { & $add $y.FullName 'del' $renderAdv $true 'trash' } } } catch {}
                 }
@@ -3375,15 +3377,22 @@ function Get-ClaudeCatalog([bool]$bikesDone) {
         & $add (Join-Path $rc 'node_modules') 'ok' 'Dépendances du projet : se réinstallent avec « npm install ».' $false 'trash'
     }
     if (Test-Path -LiteralPath $mt) {
-        try {
-            foreach ($b in (New-Object System.IO.DirectoryInfo $mt).GetDirectories()) {
-                if ($b.Name -match '^bike(\d+)$') {
-                    $num = [int]$Matches[1]
-                    if ($num -in @(2, 3, 4, 6, 7, 8, 9, 16, 17, 19)) { & $add $b.FullName 'del' ('Essai vidéo ' + $b.Name + ' : une copie existe dans la bibliothèque du projet MTB Explorer. Supprimable.') $true 'trash' }
-                    elseif ($num -in @(10, 11, 14)) { & $add $b.FullName 'care' ('Essai vidéo ' + $b.Name + ' : ouvre-le et vérifie que ses fichiers mp4 sont bien dans la bibliothèque avant de supprimer.') $true 'trash' }
+        # essais vidéo identiques à la copie cloud (vérifiés par empreinte SHA-256 par ton projet MTB Explorer)
+        $dupVid = @{ 'bike10' = @('test8'); 'bike11' = @('test9-carre', 'test9-diff-x8', 'test10-carre'); 'bike14' = @('test11-carre', 'test11-diff-x8') }
+        foreach ($bk in $dupVid.Keys) {
+            $bd = Join-Path $mt $bk
+            if (-not (Test-Path -LiteralPath $bd)) { continue }
+            try {
+                foreach ($f in (New-Object System.IO.DirectoryInfo $bd).GetFiles('*.mp4', [System.IO.SearchOption]::AllDirectories)) {
+                    $base = [System.IO.Path]::GetFileNameWithoutExtension($f.Name)
+                    if ($dupVid[$bk] -contains $base) { & $add $f.FullName 'del' ('Vidéo d''essai identique à la copie cloud (vérifiée par empreinte) : supprimable.') $true 'trash' }
                 }
-            }
-        } catch {}
+            } catch {}
+        }
+        # essais sans vidéo ni copie cloud : seulement avec avertissement
+        foreach ($num in @(2, 3, 4, 6, 7, 8, 9)) {
+            & $add (Join-Path $mt ('bike' + $num)) 'care' ('Essai bike' + $num + ' : images, scripts et journaux, SANS copie cloud. Copie d''abord les fichiers .py ailleurs.') $true 'trash'
+        }
     }
     # OneDrive : libérer de la place en gardant les fichiers dans le cloud
     $od = $env:OneDrive
