@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.13.5'
+$script:AppVersion = '2.13.6'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -3121,29 +3121,35 @@ function Load-SpaceFolder([string]$path) {
         try { $items += @($di.GetFiles()) } catch {}
         $i = 0; $stopped = $false
         $res = @()
+        $errN = 0; $errMsg = ''
         foreach ($it in $items) {
             $i++
-            $isDir = ($it -is [System.IO.DirectoryInfo])
-            $script:SpaceMsg.Text = "Calcul $i/$($items.Count) : $($it.Name)..."
-            [System.Windows.Forms.Application]::DoEvents()
-            if ($script:SpaceCancel) { $stopped = $true; break }
-            $sz = [double]0
-            if ($isDir) {
-                if ($it.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }
-                $sz = Get-DirBytes $it.FullName
-                if ($sz -lt 0) { $stopped = $true; break }
-            } else { $sz = [double]$it.Length }
-            $res += [pscustomobject]@{ Name = $it.Name; Path = $it.FullName; IsDir = $isDir; Size = $sz; Advice = (Get-SpaceAdvice $it.FullName $isDir) }
-            $script:SpaceEntries = $res
-            Show-SpaceList
+            try {
+                $isDir = ($it -is [System.IO.DirectoryInfo])
+                $script:SpaceMsg.Text = "Calcul $i/$($items.Count) : $($it.Name)..."
+                [System.Windows.Forms.Application]::DoEvents()
+                if ($script:SpaceCancel) { $stopped = $true; break }
+                $sz = [double]0
+                if ($isDir) {
+                    if ($it.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }
+                    $szr = @(Get-DirBytes $it.FullName)
+                    $sz = [double]0
+                    if ($szr.Count -gt 0) { $sz = [double]$szr[$szr.Count - 1] }
+                    if ($sz -lt 0) { $stopped = $true; break }
+                } else { $sz = [double]$it.Length }
+                $res += [pscustomobject]@{ Name = $it.Name; Path = $it.FullName; IsDir = $isDir; Size = $sz; Advice = (Get-SpaceAdvice $it.FullName $isDir) }
+                $script:SpaceEntries = $res
+                Show-SpaceList
+            } catch { $errN++; if (-not $errMsg) { $errMsg = $it.Name + ' : ' + $_.Exception.Message } }
         }
         $script:SpaceEntries = $res
         Show-SpaceList
         $tot = [double]0; foreach ($x in $res) { $tot += $x.Size }
         if ($stopped) { $script:SpaceMsg.Text = 'Analyse arrêtée : résultat partiel (' + (Format-Size $tot) + ' vus).' }
         else { $script:SpaceMsg.Text = 'Total de ce dossier : ' + (Format-Size $tot) + '. Double-clique sur un dossier pour voir son contenu, ou sélectionne des éléments puis « Mettre à la Corbeille ».' }
+        if ($errN -gt 0) { $script:SpaceMsg.Text += " ($errN élément(s) illisible(s), ex. $errMsg)" }
     } catch {
-        $script:SpaceMsg.Text = 'Impossible de lire ce dossier.'
+        $script:SpaceMsg.Text = 'Impossible de lire ce dossier : ' + $_.Exception.Message
     } finally { Set-SpaceBusy $false }
 }
 

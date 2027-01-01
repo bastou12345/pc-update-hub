@@ -1,1 +1,1 @@
-{"version": "2.13.5", "file": "PCUpdateHub.ps1", "sha256": "AC87C685516738BBFE94E12AE497379F662D9519A9F92FB1FBE459235EE89D54", "notes": "Espace disque : la barre de progression est maintenant dans la barre du bas."}
+{"version": "2.13.6", "file": "PCUpdateHub.ps1", "sha256": "EDD08D7048DF5D3B0A2D3AC02D3435E3D9FB838CEC0148A240A7975CBAA9262F", "notes": "Espace disque : un dossier illisible ne bloque plus l'analyse, et l'erreur est expliquee."}
