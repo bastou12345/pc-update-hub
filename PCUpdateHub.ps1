@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.15.0'
+$script:AppVersion = '2.15.1'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -3509,7 +3509,6 @@ $script:ClaudeBikeChk.Font = New-Object System.Drawing.Font('Segoe UI', 9.5)
 $script:ClaudeBikeChk.AutoSize = $true
 $script:ClaudeBikeChk.Location = New-Object System.Drawing.Point(560, ($ry2 + 93))
 $pgSpace.Controls.Add($script:ClaudeBikeChk)
-$btnSpClaude.Add_Click({ Find-ClaudeSort })
 
 $btnSpScan.Add_Click({
     if ($script:SpaceCombo.SelectedIndex -lt 0) { return }
@@ -3899,6 +3898,7 @@ function Undo-SmartCompact {
 $btnSpSmart = New-SpaceButton 'Compacter pour moi' 170 444 ($ry2 + 46) $true
 $btnSpUndo = New-SpaceButton 'Annuler le compactage' 190 624 ($ry2 + 46)
 $btnSpClaude = New-SpaceButton 'Tri de Claude' 110 824 ($ry2 + 46) $true
+$btnSpClaude.Add_Click({ Find-ClaudeSort })
 $btnSpSmart.Add_Click({ Invoke-SmartCompact })
 $btnSpUndo.Add_Click({ Undo-SmartCompact })
 

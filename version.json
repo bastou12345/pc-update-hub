@@ -1,1 +1,1 @@
-{"version": "2.15.0", "file": "PCUpdateHub.ps1", "sha256": "A9E99DA49B099562373D2D6FD67268E34E8CC3142132978368DE88AE767173A8", "notes": "Espace disque : bouton Tri de Claude (liste sure / prudence, confirmation, journal, refus si Unreal ou ComfyUI tourne). Logiciels : Suggestions de Claude."}
+{"version": "2.15.1", "file": "PCUpdateHub.ps1", "sha256": "3470F59AA4F0CA283EB3FC4C4318DA60D730858FA87EA4CD0907FAD5354855FE", "notes": "Correction : le bouton Tri de Claude reagit maintenant au clic."}
