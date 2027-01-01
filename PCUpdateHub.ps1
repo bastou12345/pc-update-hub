@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.13.6'
+$script:AppVersion = '2.13.7'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -1735,7 +1735,7 @@ $btnCleanGo.Add_Click({
             $before = Get-CleanBytes $ci
             Invoke-Clean $ci
             $after = Get-CleanBytes $ci
-            $freed += [Math]::Max(0, $before - $after)
+            $freed += [Math]::Max([double]0, [double]($before - $after))
             $li.SubItems[1].Text = (Format-Size $after)
         }
         $script:CleanMsg.Text = ('Terminé : environ ' + (Format-Size $freed) + ' libérés.' + $(if ($dl) { ' (Les vieux téléchargements sont dans la Corbeille : vide-la pour récupérer la place.)' } else { '' }))
@@ -2678,7 +2678,7 @@ function Invoke-HomeApply {
             $before = Get-CleanBytes $c.Item
             Invoke-Clean $c.Item
             $after = Get-CleanBytes $c.Item
-            $freed += [Math]::Max(0, $before - $after)
+            $freed += [Math]::Max([double]0, [double]($before - $after))
         }
         # 2. fichiers et dossiers -> Corbeille
         if ($fi.Count -gt 0) { Add-Type -AssemblyName Microsoft.VisualBasic }
@@ -3087,7 +3087,7 @@ function Get-SpaceAdvice([string]$path, [bool]$isDir) {
 function Show-SpaceList {
     $e = @($script:SpaceEntries | Sort-Object Size -Descending)
     $sum = [double]0
-    foreach ($x in $e) { $sum += [Math]::Max(0, $x.Size) }
+    foreach ($x in $e) { $sum += [Math]::Max([double]0, [double]$x.Size) }
     $script:SpaceList.BeginUpdate()
     $script:SpaceList.Items.Clear()
     foreach ($x in $e) {
@@ -3295,7 +3295,7 @@ function Show-CompactDialog {
     $gain = $after - $before
     $script:SpaceDrives = @(Get-SpaceDrives)
     $script:DrivePanel.Invalidate()
-    $msg = 'Compactage fini. ' + ($report -join ' ; ') + '. Espace libre gagné : ' + (Format-Size ([Math]::Max(0, $gain))) + '.'
+    $msg = 'Compactage fini. ' + ($report -join ' ; ') + '. Espace libre gagné : ' + (Format-Size ([Math]::Max([double]0, [double]$gain))) + '.'
     if ($sel -contains 'compactos') { $msg += ' (Le gain de Compact OS peut mettre quelques instants à apparaître.)' }
     $script:SpaceMsg.Text = $msg
 }

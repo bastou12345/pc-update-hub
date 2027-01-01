@@ -1,1 +1,1 @@
-{"version": "2.13.6", "file": "PCUpdateHub.ps1", "sha256": "EDD08D7048DF5D3B0A2D3AC02D3435E3D9FB838CEC0148A240A7975CBAA9262F", "notes": "Espace disque : un dossier illisible ne bloque plus l'analyse, et l'erreur est expliquee."}
+{"version": "2.13.7", "file": "PCUpdateHub.ps1", "sha256": "4EDC798E9043F125BEBA04A2C9595B061F13CA44C3D5D48BA90712C363F685DD", "notes": "Espace disque : corrige l'erreur sur les dossiers de plus de 2 Go."}
