@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.15.1'
+$script:AppVersion = '2.15.2'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -3329,9 +3329,11 @@ function Test-ClaudeBusyProcs {
 
 function Get-ClaudeCatalog([bool]$bikesDone) {
     $c = New-Object System.Collections.ArrayList
+    $seenP = @{}
     $add = {
         param($path, [string]$cat, [string]$adv, [bool]$idle, [string]$kind)
-        if ($path -and (Test-Path -LiteralPath $path) -and ([string]$path -notmatch $script:ClaudeNever)) {
+        if ($path -and -not $seenP.ContainsKey(([string]$path).ToLower()) -and (Test-Path -LiteralPath $path) -and ([string]$path -notmatch $script:ClaudeNever)) {
+            $seenP[([string]$path).ToLower()] = $true
             [void]$c.Add([pscustomobject]@{ Path = [string]$path; Cat = $cat; Advice = $adv; Idle = $idle; Kind = $kind })
         }
     }

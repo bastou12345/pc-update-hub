@@ -1,1 +1,1 @@
-{"version": "2.15.1", "file": "PCUpdateHub.ps1", "sha256": "3470F59AA4F0CA283EB3FC4C4318DA60D730858FA87EA4CD0907FAD5354855FE", "notes": "Correction : le bouton Tri de Claude reagit maintenant au clic."}
+{"version": "2.15.2", "file": "PCUpdateHub.ps1", "sha256": "F76B4FA7B3659CE5407C235BFC3F8F9114B8D6F9B145274DF0373FDD5B7CD176", "notes": "Tri de Claude : plus de lignes en double."}
