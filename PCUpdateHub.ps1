@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.15.4'
+$script:AppVersion = '2.15.5'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -3322,7 +3322,7 @@ function Find-NamedDir([string]$name, [string[]]$roots) {
 function Test-ClaudeBusyProcs {
     $names = @()
     foreach ($pr in @(Get-Process -ErrorAction SilentlyContinue)) {
-        if ($pr.ProcessName -match '^(UnrealEditor.*|ComfyUI.*|python.*|ffmpeg.*)$') { $names += $pr.ProcessName }
+        if ($pr.ProcessName -match '^(UnrealEditor.*|UE4Editor.*)$') { $names += $pr.ProcessName }
     }
     return @($names | Select-Object -Unique)
 }
@@ -3385,13 +3385,13 @@ function Get-ClaudeCatalog([bool]$bikesDone) {
             try {
                 foreach ($f in (New-Object System.IO.DirectoryInfo $bd).GetFiles('*.mp4', [System.IO.SearchOption]::AllDirectories)) {
                     $base = [System.IO.Path]::GetFileNameWithoutExtension($f.Name)
-                    if ($dupVid[$bk] -contains $base) { & $add $f.FullName 'del' ('Vidéo d''essai identique à la copie cloud (vérifiée par empreinte) : supprimable.') $true 'trash' }
+                    if ($dupVid[$bk] -contains $base) { & $add $f.FullName 'del' ('Vidéo d''essai identique à la copie cloud (vérifiée par empreinte) : supprimable.') $false 'trash' }
                 }
             } catch {}
         }
         # essais sans vidéo ni copie cloud : seulement avec avertissement
         foreach ($num in @(2, 3, 4, 6, 7, 8, 9)) {
-            & $add (Join-Path $mt ('bike' + $num)) 'care' ('Essai bike' + $num + ' : images, scripts et journaux, SANS copie cloud. Copie d''abord les fichiers .py ailleurs.') $true 'trash'
+            & $add (Join-Path $mt ('bike' + $num)) 'care' ('Essai bike' + $num + ' : images, scripts et journaux, SANS copie cloud. Copie d''abord les fichiers .py ailleurs.') $false 'trash'
         }
     }
     # OneDrive : libérer de la place en gardant les fichiers dans le cloud
@@ -3476,7 +3476,7 @@ function Invoke-ClaudeDelete {
     if ($needIdle) {
         $busyP = @(Test-ClaudeBusyProcs)
         if ($busyP.Count -gt 0) {
-            $script:SpaceMsg.Text = 'Je refuse pour l''instant : ' + ($busyP -join ', ') + ' tourne encore (rendu ou éditeur). Ferme-le puis recommence.'
+            $script:SpaceMsg.Text = 'Je refuse pour l''instant : ' + ($busyP -join ', ') + ' tourne encore (éditeur ou rendu Unreal). Attends la fin du rendu (vers 18 h 35), ferme Unreal, puis recommence. Les autres lignes (essais bike, SÛR) se suppriment sans attendre : décoche celles d''Unreal et de renders.'
             return
         }
     }
