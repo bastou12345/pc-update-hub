@@ -1,1 +1,1 @@
-{"version": "2.11.0", "file": "PCUpdateHub.ps1", "sha256": "91634EA82FBC3419277712724161A8C887A5713DCACB7DADD756177E5D1CCED6", "notes": "Nouvel onglet Espace disque : analyse des gros dossiers et fichiers, corbeille/temporaires, compactage Windows (avec confirmation)."}
+{"version": "2.12.0", "file": "PCUpdateHub.ps1", "sha256": "3B92E6A4D18EA6558994575A45B5EE34078872FB57F93E07F59C57E0C18F5F44", "notes": "Espace disque : bouton Compacter pour moi (compression sans perte, verifiee, journal) et bouton Annuler le compactage."}

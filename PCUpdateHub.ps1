@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.11.0'
+$script:AppVersion = '2.12.0'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -2929,7 +2929,7 @@ $pgSpace.Controls.Add($script:SpaceMsg)
 function Set-SpaceBusy([bool]$busy) {
     $script:SpaceBusy = $busy
     $btnSpStop.Enabled = $busy
-    foreach ($b in @($btnSpScan, $btnSpBig, $btnSpUp, $btnSpOpen, $btnSpDel, $btnSpQuick, $btnSpWin, $btnSpZip, $btnSpCompact)) { $b.Enabled = -not $busy }
+    foreach ($b in @($btnSpScan, $btnSpBig, $btnSpUp, $btnSpOpen, $btnSpDel, $btnSpQuick, $btnSpWin, $btnSpZip, $btnSpCompact, $btnSpSmart, $btnSpUndo)) { $b.Enabled = -not $busy }
     $script:SpaceCombo.Enabled = -not $busy
     if ($busy) { $script:Form.Cursor = [System.Windows.Forms.Cursors]::AppStarting } else { $script:Form.Cursor = [System.Windows.Forms.Cursors]::Default }
 }
@@ -3227,10 +3227,227 @@ function Invoke-CompressFolder {
     else { $script:SpaceMsg.Text = 'La compression n''a pas pu se faire (disque non NTFS ou accès refusé).' }
 }
 
-$btnSpZip = New-SpaceButton 'Compresser le dossier sélectionné' 270 34 ($ry2 + 46)
-$btnSpCompact = New-SpaceButton 'Compactage Windows...' 230 314 ($ry2 + 46)
+$btnSpZip = New-SpaceButton 'Compresser le dossier sélectionné' 250 34 ($ry2 + 46)
+$btnSpCompact = New-SpaceButton 'Compactage Windows...' 210 294 ($ry2 + 46)
 $btnSpCompact.Add_Click({ Show-CompactDialog })
 $btnSpZip.Add_Click({ Invoke-CompressFolder })
+
+# ---------- Compacter pour moi : compression NTFS sans perte, avec controle et journal ----------
+if (-not ('NtfsCompress' -as [type])) {
+    Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public static class NtfsCompress {
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern SafeFileHandle CreateFile(string f, uint access, uint share, IntPtr sec, uint disp, uint flags, IntPtr tmpl);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool DeviceIoControl(SafeFileHandle h, uint code, ref ushort inBuf, int inSize, IntPtr outBuf, int outSize, out int ret, IntPtr ov);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern uint GetCompressedFileSizeW(string f, out uint high);
+    // on = true : compresse (sans perte) ; false : decompresse. Echoue si le fichier est ouvert ailleurs.
+    public static bool Set(string path, bool on) {
+        using (SafeFileHandle h = CreateFile(path, 0xC0000000u, 1u, IntPtr.Zero, 3u, 0u, IntPtr.Zero)) {
+            if (h.IsInvalid) return false;
+            ushort fmt = (ushort)(on ? 1 : 0);
+            int ret;
+            return DeviceIoControl(h, 0x9C040u, ref fmt, 2, IntPtr.Zero, 0, out ret, IntPtr.Zero);
+        }
+    }
+    // taille reellement occupee sur le disque
+    public static long DiskSize(string path) {
+        uint high;
+        uint low = GetCompressedFileSizeW(path, out high);
+        if (low == 0xFFFFFFFFu && Marshal.GetLastWin32Error() != 0) return -1;
+        return ((long)high << 32) | low;
+    }
+}
+"@
+}
+
+$script:CompactLog = Join-Path $script:DataDir 'compactage.log'
+$script:CompactExt = '^\.(txt|log|csv|tsv|json|xml|sql|bak|dmp|ini|cfg|conf|md|html?|js|css|ps1|py|cs|cpp|h|bmp|wav|tiff?|tga|doc|xls|ppt|rtf|mdb)$'
+
+function Get-CompactRatio([string]$ext) {
+    if ($ext -match '^\.(bmp|wav|tiff?|tga)$') { return 0.45 }
+    if ($ext -match '^\.(doc|xls|ppt|mdb)$') { return 0.25 }
+    return 0.55
+}
+
+function Get-FileSha([string]$path) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $fs = $null
+    try {
+        $fs = New-Object System.IO.FileStream($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        return [System.BitConverter]::ToString($sha.ComputeHash($fs))
+    } catch { return '' }
+    finally { if ($fs) { $fs.Dispose() }; $sha.Dispose() }
+}
+
+function Write-CompactLog([string]$line) {
+    try {
+        New-Item -ItemType Directory -Force -Path $script:DataDir | Out-Null
+        Add-Content -LiteralPath $script:CompactLog -Value ((Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + '|' + $line) -Encoding UTF8
+    } catch {}
+}
+
+function Test-NtfsPath([string]$path) {
+    try { return ((New-Object System.IO.DriveInfo ($path.Substring(0, 1))).DriveFormat -eq 'NTFS') } catch { return $false }
+}
+
+# Cherche les fichiers qui se compressent bien : jamais Windows/programmes, jamais les formats deja compresses
+function Get-CompactCandidates {
+    $roots = @()
+    foreach ($r in @([Environment]::GetFolderPath('MyDocuments'), [Environment]::GetFolderPath('Desktop'), (Join-Path $env:USERPROFILE 'Downloads'))) {
+        if ($r -and (Test-Path -LiteralPath $r)) { $roots += $r }
+    }
+    foreach ($d in $script:SpaceDrives) { if ($d.Name -ne ($env:SystemDrive + '\')) { $roots += $d.Name } }
+    $found = New-Object System.Collections.ArrayList
+    $n = 0
+    foreach ($root in ($roots | Select-Object -Unique)) {
+        if (-not (Test-NtfsPath $root)) { continue }
+        $stack = New-Object System.Collections.Generic.Stack[string]
+        $stack.Push($root)
+        while ($stack.Count -gt 0) {
+            if ($script:SpaceCancel -or $found.Count -ge 3000) { return ,$found }
+            $d = $stack.Pop()
+            if ($d -ne $root -and (Test-SpaceNoDelete $d)) { continue }
+            if ($d -ne $root -and $d -match '\\(Steam|SteamLibrary|steamapps|Epic Games|Games|GOG Galaxy|node_modules|\.git)(\\|$)') { continue }
+            try {
+                $di = New-Object System.IO.DirectoryInfo $d
+                foreach ($f in $di.GetFiles()) {
+                    $len = [double]$f.Length
+                    if ($len -lt 1MB -or $len -gt 500MB) { continue }
+                    if (-not ($f.Extension -match $script:CompactExt)) { continue }
+                    $a = [int]$f.Attributes
+                    # deja compresse (0x800), chiffre (0x4000), systeme (0x4), raccourci (0x400), fichier en ligne OneDrive (0x1000, 0x40000, 0x400000)
+                    if ($a -band (0x800 -bor 0x4000 -bor 0x4 -bor 0x400 -bor 0x1000 -bor 0x40000 -bor 0x400000)) { continue }
+                    if (((Get-Date) - $f.LastWriteTime).TotalMinutes -lt 10) { continue }
+                    if (Test-SpaceNoDelete $f.FullName) { continue }
+                    $est = [double]($len * (Get-CompactRatio $f.Extension))
+                    [void]$found.Add([pscustomobject]@{ Path = $f.FullName; Size = $len; Gain = $est })
+                }
+                foreach ($s in $di.GetDirectories()) {
+                    if (-not ($s.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { $stack.Push($s.FullName) }
+                }
+            } catch {}
+            $n++
+            if (($n % 100) -eq 0) { $script:SpaceMsg.Text = 'Je cherche ce qui se compresse bien : ' + $d; [System.Windows.Forms.Application]::DoEvents() }
+        }
+    }
+    return ,$found
+}
+
+function Invoke-SmartCompact {
+    if ($script:SpaceBusy) { return }
+    $script:SpaceCancel = $false
+    Set-SpaceBusy $true
+    $cands = @()
+    try {
+        $script:SpaceMode = 'compact'
+        $script:SpacePath = ''
+        $script:SpacePathLbl.Text = 'Compactage conseillé : documents et fichiers qui se compressent bien (sans perte)'
+        $cands = @(Get-CompactCandidates)
+        $script:SpaceEntries = @($cands | ForEach-Object { [pscustomobject]@{ Name = $_.Path; Path = $_.Path; IsDir = $false; Size = $_.Size; Advice = ('Gain estimé : ' + (Format-Size $_.Gain)) } })
+        Show-SpaceList
+    } catch { $script:SpaceMsg.Text = 'La recherche a rencontré un problème.' }
+    finally { Set-SpaceBusy $false }
+    if ($script:SpaceCancel) { $script:SpaceMsg.Text = 'Recherche arrêtée, rien n''a été modifié.'; return }
+    if ($cands.Count -eq 0) { $script:SpaceMsg.Text = 'Je n''ai rien trouvé qui vaille la peine d''être compressé. Rien n''a été modifié.'; return }
+    $est = [double]0; $tot = [double]0
+    foreach ($c in $cands) { $est += $c.Gain; $tot += $c.Size }
+    $q = "Je te conseille de compresser $($cands.Count) fichier(s) (" + (Format-Size $tot) + ') pour gagner environ ' + (Format-Size $est) + '.' + "`n`n" +
+        'Ce sont des documents, journaux, sauvegardes et images brutes qui se compressent bien. Je ne touche jamais à Windows, aux programmes, ni aux fichiers déjà compressés (zip, photos, vidéos) ou ouverts.' + "`n`n" +
+        'La compression ne supprime rien : pour chaque fichier, je vérifie que le contenu est identique avant et après, et je le remets comme avant s''il n''y a presque aucun gain. Un journal est gardé et le bouton « Annuler le compactage » remet tout comme avant.' + "`n`n" + 'Lancer ?'
+    if ([System.Windows.Forms.MessageBox]::Show($q, 'Compacter pour moi', 'YesNo', 'Question') -ne 'Yes') { $script:SpaceMsg.Text = 'Rien n''a été modifié. La liste ci-dessus est ce que je te conseille de compresser.'; return }
+
+    $script:SpaceCancel = $false
+    Set-SpaceBusy $true
+    $ok = 0; $skip = 0; $gain = [double]0; $i = 0
+    $freeBefore = [double]0
+    try { $freeBefore = [double](New-Object System.IO.DriveInfo $env:SystemDrive).AvailableFreeSpace } catch {}
+    try {
+        foreach ($c in $cands) {
+            if ($script:SpaceCancel) { break }
+            $i++
+            $p = $c.Path
+            $script:SpaceMsg.Text = "Compression $i/$($cands.Count) : " + (Split-Path -Leaf $p)
+            [System.Windows.Forms.Application]::DoEvents()
+            try {
+                if (-not (Test-Path -LiteralPath $p)) { $skip++; continue }
+                $fi = New-Object System.IO.FileInfo $p
+                $mtime = $fi.LastWriteTime
+                $before = [NtfsCompress]::DiskSize($p)
+                $h1 = Get-FileSha $p
+                if ($before -lt 0 -or -not $h1) { $skip++; Write-CompactLog ("IGNORE|0|0||" + $p); continue }
+                if (-not [NtfsCompress]::Set($p, $true)) { $skip++; Write-CompactLog ("IGNORE|0|0||" + $p); continue }
+                $after = [NtfsCompress]::DiskSize($p)
+                $h2 = Get-FileSha $p
+                $fi.Refresh()
+                $bad = ($h2 -ne $h1)
+                $small = (($before - $after) -lt [Math]::Max(0.10 * $before, 256KB))
+                if ($bad -or $small -or $after -lt 0) {
+                    [void][NtfsCompress]::Set($p, $false)
+                    try { $fi.LastWriteTime = $mtime } catch {}
+                    $skip++
+                    if ($bad) { Write-CompactLog ("ANNULE_CONTENU|$before|$after|$h1|" + $p) } else { Write-CompactLog ("REMIS|$before|$after|$h1|" + $p) }
+                    continue
+                }
+                if ($fi.LastWriteTime -ne $mtime) { try { $fi.LastWriteTime = $mtime } catch {} }
+                $ok++; $gain += ($before - $after)
+                Write-CompactLog ("OK|$before|$after|$h1|" + $p)
+            } catch { $skip++ }
+        }
+    } finally { Set-SpaceBusy $false }
+    $freeAfter = $freeBefore
+    try { $freeAfter = [double](New-Object System.IO.DriveInfo $env:SystemDrive).AvailableFreeSpace } catch {}
+    $script:SpaceDrives = @(Get-SpaceDrives)
+    $script:DrivePanel.Invalidate()
+    $pre = ''; if ($script:SpaceCancel) { $pre = 'Arrêté à ta demande. ' }
+    $script:SpaceMsg.Text = $pre + "$ok fichier(s) compressé(s), $skip ignoré(s) ou remis comme avant. Place gagnée (vérifiée fichier par fichier) : " + (Format-Size $gain) + '. Rien n''a été perdu. Journal : ' + $script:CompactLog
+}
+
+function Undo-SmartCompact {
+    if ($script:SpaceBusy) { return }
+    if (-not (Test-Path -LiteralPath $script:CompactLog)) { $script:SpaceMsg.Text = 'Aucun compactage à annuler : le journal est vide.'; return }
+    $items = @{}
+    foreach ($ln in (Get-Content -LiteralPath $script:CompactLog -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+        $parts = $ln -split '\|', 6
+        if ($parts.Count -lt 6) { continue }
+        if ($parts[1] -eq 'OK') { $items[$parts[5]] = $parts[4] }
+        elseif ($parts[1] -eq 'ANNULE') { $items.Remove($parts[5]) }
+    }
+    $todo = @($items.Keys | Where-Object { (Test-Path -LiteralPath $_) -and (([int](Get-Item -LiteralPath $_ -Force).Attributes) -band 0x800) })
+    if ($todo.Count -eq 0) { $script:SpaceMsg.Text = 'Rien à annuler : aucun fichier compressé par moi n''est encore compressé.'; return }
+    if ([System.Windows.Forms.MessageBox]::Show("Décompresser les $($todo.Count) fichier(s) compressés par PC Update Hub pour tout remettre comme avant ?", 'Annuler le compactage', 'YesNo', 'Question') -ne 'Yes') { return }
+    $script:SpaceCancel = $false
+    Set-SpaceBusy $true
+    $n = 0; $i = 0
+    try {
+        foreach ($p in $todo) {
+            if ($script:SpaceCancel) { break }
+            $i++
+            $script:SpaceMsg.Text = "Décompression $i/$($todo.Count) : " + (Split-Path -Leaf $p)
+            [System.Windows.Forms.Application]::DoEvents()
+            try {
+                $fi = New-Object System.IO.FileInfo $p
+                $mtime = $fi.LastWriteTime
+                if ([NtfsCompress]::Set($p, $false)) {
+                    $fi.Refresh(); if ($fi.LastWriteTime -ne $mtime) { try { $fi.LastWriteTime = $mtime } catch {} }
+                    $n++; Write-CompactLog ("ANNULE|0|0||" + $p)
+                }
+            } catch {}
+        }
+    } finally { Set-SpaceBusy $false }
+    $script:SpaceDrives = @(Get-SpaceDrives)
+    $script:DrivePanel.Invalidate()
+    $script:SpaceMsg.Text = "$n fichier(s) décompressé(s) et remis comme avant" + $(if ($n -lt $todo.Count) { " ($($todo.Count - $n) n'ont pas pu l'être : fichier ouvert ou déplacé)." } else { '.' })
+}
+
+$btnSpSmart = New-SpaceButton 'Compacter pour moi' 200 514 ($ry2 + 46) $true
+$btnSpUndo = New-SpaceButton 'Annuler le compactage' 200 724 ($ry2 + 46)
+$btnSpSmart.Add_Click({ Invoke-SmartCompact })
+$btnSpUndo.Add_Click({ Undo-SmartCompact })
 
 $script:SpaceList.Add_DoubleClick({
     if ($script:SpaceList.SelectedItems.Count -eq 0) { return }
