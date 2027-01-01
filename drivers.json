@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-09",
+  "updated": "2027-01-01",
   "board": "B850 GAMING WIFI6",
   "items": {
     "gpu": {
@@ -31,6 +31,11 @@
       "version": "6101.19.137.0",
       "date": "2026-08-20",
       "url": "https://download.gigabyte.com/FileList/Driver/mb_driver_2692_realtek8851wifi_6101.19.137.0_n.zip?v=f319f309b35a5355b83e979664e6dd3e"
+    },
+    "steelseries": {
+      "version": "126.0.0",
+      "date": "2026-12-16",
+      "url": "https://steelseries.com/gg"
     }
   }
 }

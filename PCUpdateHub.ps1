@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.9.0'
+$script:AppVersion = '2.10.0'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -1219,6 +1219,16 @@ function Compare-DriverVersion([string]$kind, [string]$installed, [string]$lates
         }
         return 0
     }
+    if ($kind -eq 'steelseries') {
+        # version classique a points (ex. 126.0.0) : comparaison exacte, groupe par groupe
+        try {
+            $pa = @(($installed -replace '[^0-9\.]', '').Trim('.') -split '\.'); while ($pa.Count -lt 4) { $pa += '0' }
+            $pb = @(($latest -replace '[^0-9\.]', '').Trim('.') -split '\.'); while ($pb.Count -lt 4) { $pb += '0' }
+            $va = [version](($pa | Select-Object -First 4) -join '.')
+            $vb = [version](($pb | Select-Object -First 4) -join '.')
+            return $va.CompareTo($vb)
+        } catch { return $null }
+    }
     $ka = Get-VerKey $installed
     $kb = Get-VerKey $latest
     if ($ka -eq '' -or $kb -eq '') { return $null }
@@ -1251,6 +1261,11 @@ function Get-InstalledDrivers {
         $keys = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
         $app = Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'AMD Chipset*' } | Select-Object -First 1
         if ($app -and $app.DisplayVersion) { $r['chipset'] = @{ Version = [string]$app.DisplayVersion; Name = [string]$app.DisplayName } }
+    } catch {}
+    try {
+        $ssKeys = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*')
+        $ss = Get-ItemProperty $ssKeys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'SteelSeries GG*' -and $_.DisplayVersion } | Select-Object -First 1
+        if ($ss) { $r['steelseries'] = @{ Version = [string]$ss.DisplayVersion; Name = [string]$ss.DisplayName } }
     } catch {}
     try {
         foreach ($g in (Get-CimInstance Win32_VideoController)) {
@@ -1292,6 +1307,8 @@ $script:DrvAdvice = @{
                  update = 'À installer si ta connexion coupe ou ralentit. Sinon, ça peut attendre.' }
     wifi    = @{ ok = 'Ton Wi-Fi est à jour, rien à faire.'
                  update = 'À installer si ton Wi-Fi décroche ou ralentit. Sinon, ça peut attendre.' }
+    steelseries = @{ ok = 'Ton casque est à jour, rien à faire.'
+                 update = 'Je te le recommande : ça apporte les corrections et les nouveautés du casque (son, micro, batterie). Télécharge SteelSeries GG puis lance l''installeur.' }
 }
 $script:AdviceUnknown = 'Je n''arrive pas à lire ta version avec certitude. Compare-la à la main avec celle du site.'
 $script:AdviceNoCatalog = 'Je n''ai pas pu joindre le catalogue en ligne : vérifie ta connexion puis relance l''analyse.'
@@ -1315,7 +1332,7 @@ function Scan-Drivers {
         $cat = Get-DriverCatalog
         $catOk = ($cat -and ([string]$cat.board -eq [string]$script:BoardProduct))
         $todo = 0
-        foreach ($k in @('gpu', 'chipset', 'bios', 'audio', 'lan', 'wifi')) {
+        foreach ($k in @('gpu', 'chipset', 'bios', 'audio', 'lan', 'wifi', 'steelseries')) {
             $btn = $script:DrvCards[$k].Tag.Button
             $iv = ''; $name = ''
             if ($inst.ContainsKey($k)) { $iv = [string]$inst[$k].Version; $name = [string]$inst[$k].Name }
@@ -1340,8 +1357,16 @@ function Scan-Drivers {
                 if ($k -eq 'gpu') { $btn.Text = 'Ouvrir la page NVIDIA' }
                 continue
             }
+            if ($k -eq 'steelseries' -and -not $iv) {
+                Set-DriverCard $k 'Non installé' $script:C.Muted 'SteelSeries GG n''est pas installé sur ce PC : rien à faire ici.' 'Installée : non détectée' $meta
+                $btn.Enabled = $false
+                $btn.Text = 'Rien à faire'
+                continue
+            }
             $cmp = Compare-DriverVersion $k $iv $lv
-            if ($k -eq 'gpu') { $btn.Text = 'Ouvrir la page NVIDIA' } else { $btn.Text = 'Télécharger la v' + $lv }
+            if ($k -eq 'gpu') { $btn.Text = 'Ouvrir la page NVIDIA' }
+            elseif ($k -eq 'steelseries') { $btn.Text = 'Ouvrir la page SteelSeries GG' }
+            else { $btn.Text = 'Télécharger la v' + $lv }
             if ($null -eq $cmp) {
                 if ($iv) { Set-DriverCard $k 'À vérifier' $script:C.Warn $script:AdviceUnknown $versions $meta }
                 else { Set-DriverCard $k 'Version installée non détectée' $script:C.Warn $script:AdviceUnknown $versions $meta }
@@ -1376,14 +1401,16 @@ function Open-DriverDownload([string]$key) {
     if ($key -eq 'gpu') { Open-GpuDriver; return }
     $res = $script:DrvResult[$key]
     if (-not $res -or -not $res.Url) { Show-DriverInfo 'Lien indisponible : clique sur Analyser mes pilotes (connexion requise).'; return }
-    if ($res.Url -notmatch '^https://(download\.gigabyte\.com|www\.nvidia\.com|www\.amd\.com)/') { Show-DriverInfo 'Lien refusé (domaine non autorisé).'; return }
+    if ($res.Url -notmatch '^https://(download\.gigabyte\.com|www\.nvidia\.com|www\.amd\.com|(www\.)?steelseries\.com)/') { Show-DriverInfo 'Lien refusé (domaine non autorisé).'; return }
     if ($key -eq 'bios') {
         $msg = "Tu vas télécharger le BIOS " + $res.Latest + ".`n`nMise à jour du BIOS : à faire uniquement si nécessaire, PC branché, sans jamais l'éteindre pendant l'opération.`n`nContinuer ?"
         $ans = [System.Windows.Forms.MessageBox]::Show($msg, 'Mise à jour du BIOS', 'YesNo', 'Warning')
         if ($ans -ne 'Yes') { return }
     }
     Start-Process $res.Url
-    if ($key -eq 'bios') {
+    if ($key -eq 'steelseries') {
+        Show-DriverInfo ("Page SteelSeries GG ouverte (dernière version : " + $res.Latest + "). Clique sur Télécharger, lance l'installeur, puis redémarre SteelSeries GG.")
+    } elseif ($key -eq 'bios') {
         Show-DriverInfo ("Téléchargement du BIOS " + $res.Latest + " lancé. Ensuite : dézippe, copie le fichier sur une clé USB (FAT32), redémarre, entre dans le BIOS (touche Suppr) puis utilise Q-Flash.")
     } else {
         Show-DriverInfo ("Téléchargement lancé (version " + $res.Latest + "). Ensuite : dézippe le fichier, lance l'installeur à l'intérieur (clic droit, Exécuter en tant qu'administrateur), puis redémarre le PC.")
@@ -1461,6 +1488,7 @@ New-DriverCard 'bios' 'Carte mère (BIOS)'
 New-DriverCard 'audio' 'Audio'
 New-DriverCard 'lan' 'Réseau (LAN)'
 New-DriverCard 'wifi' 'Wi-Fi'
+New-DriverCard 'steelseries' 'Casque Arctis Nova 5 (SteelSeries GG)'
 
 $script:DriverMsg = New-Object System.Windows.Forms.Label
 $script:DriverMsg.Text = ''
