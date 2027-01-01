@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.13.2'
+$script:AppVersion = '2.13.3'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -3120,6 +3120,7 @@ function Load-SpaceFolder([string]$path) {
             } else { $sz = [double]$it.Length }
             $res += [pscustomobject]@{ Name = $it.Name; Path = $it.FullName; IsDir = $isDir; Size = $sz; Advice = (Get-SpaceAdvice $it.FullName $isDir) }
             $script:SpaceEntries = $res
+            Show-SpaceList
         }
         $script:SpaceEntries = $res
         Show-SpaceList
