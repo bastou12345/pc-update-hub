@@ -1,1 +1,1 @@
-{"version": "2.14.0", "file": "PCUpdateHub.ps1", "sha256": "27A89C0B4B6C07FF550A361CD46F3A1C2F27666208040FC5633459D4C0BFBEA6", "notes": "Espace disque : bouton Nettoyer mes projets (node_modules, caches npm/gradle/Unreal, anciens apk/aab), avec confirmation avant Corbeille."}
+{"version": "2.15.0", "file": "PCUpdateHub.ps1", "sha256": "A9E99DA49B099562373D2D6FD67268E34E8CC3142132978368DE88AE767173A8", "notes": "Espace disque : bouton Tri de Claude (liste sure / prudence, confirmation, journal, refus si Unreal ou ComfyUI tourne). Logiciels : Suggestions de Claude."}

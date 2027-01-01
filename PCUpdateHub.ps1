@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.14.0'
+$script:AppVersion = '2.15.0'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -1750,6 +1750,7 @@ $script:AppComponent = 'Service|Common Components|Runtime|Redistributable|Contro
 $script:AppRows = @()
 $script:AppShowAll = $true
 $script:AppShowSys = $false
+$script:AppClaude = $false
 $script:AppSort = ''
 $script:AppSortDesc = $false
 $script:AppScanned = $false
@@ -1992,12 +1993,19 @@ $script:AppSearch.BorderStyle = 'FixedSingle'
 $script:AppSearch.Location = New-Object System.Drawing.Point(132, 153)
 $script:AppSearch.Size = New-Object System.Drawing.Size(260, 28)
 $pgApps.Controls.Add($script:AppSearch)
+$script:AppClaudeChk = New-Object System.Windows.Forms.CheckBox
+$script:AppClaudeChk.Text = 'Suggestions de Claude'
+$script:AppClaudeChk.ForeColor = $script:C.Accent2
+$script:AppClaudeChk.Font = New-Object System.Drawing.Font('Segoe UI', 10)
+$script:AppClaudeChk.AutoSize = $true
+$script:AppClaudeChk.Location = New-Object System.Drawing.Point(740, 156)
+$pgApps.Controls.Add($script:AppClaudeChk)
 $script:AppSysCheck = New-Object System.Windows.Forms.CheckBox
-$script:AppSysCheck.Text = 'Afficher aussi les composants système'
+$script:AppSysCheck.Text = 'Composants système'
 $script:AppSysCheck.ForeColor = $script:C.Muted
 $script:AppSysCheck.Font = New-Object System.Drawing.Font('Segoe UI', 10)
 $script:AppSysCheck.AutoSize = $true
-$script:AppSysCheck.Location = New-Object System.Drawing.Point(420, 156)
+$script:AppSysCheck.Location = New-Object System.Drawing.Point(410, 156)
 $pgApps.Controls.Add($script:AppSysCheck)
 
 $script:AppMsg = New-Object System.Windows.Forms.Label
@@ -2014,7 +2022,8 @@ function Show-Apps {
     if (-not $script:AppShowSys) { $rows = @($rows | Where-Object { -not $_.Protected }) }
     $rec = @($rows | Where-Object { $_.Level -ge 1 })
     $auto = $false
-    if (-not $script:AppShowAll) {
+    if ($script:AppClaude) { $rows = @($rows | Where-Object { ([string]$_.Name) -match $script:ClaudeAppRx }) }
+    elseif (-not $script:AppShowAll) {
         if ($rec.Count -gt 0) { $rows = $rec } else { $auto = $true }
     }
     $flt = ''
@@ -2035,9 +2044,12 @@ function Show-Apps {
         [void]$li.SubItems.Add($sz)
         [void]$li.SubItems.Add($r.State)
         [void]$li.SubItems.Add($(if ($r.Start) { 'Oui' } else { '' }))
-        [void]$li.SubItems.Add($r.Advice)
+        $advTxt = [string]$r.Advice
+        if ($script:AppClaude) { $advTxt = 'Suggestion de Claude : à désinstaller si tu ne t''en sers plus. ' + $advTxt }
+        [void]$li.SubItems.Add($advTxt)
         $li.Tag = $r.Name
-        if ($r.Level -eq 1) { $li.ForeColor = $script:C.Warn }
+        if ($script:AppClaude) { $li.ForeColor = (Rgb 200 170 120) }
+        elseif ($r.Level -eq 1) { $li.ForeColor = $script:C.Warn }
         elseif ($r.Level -eq 2) { $li.ForeColor = (Rgb 200 170 120) }
         elseif ($r.Running) { $li.ForeColor = $script:C.Good }
         [void]$script:AppList.Items.Add($li)
@@ -2080,6 +2092,7 @@ $btnAppsFilter.Add_Click({
 })
 $btnAppsStart.Add_Click({ try { Start-Process 'ms-settings:startupapps' } catch {} })
 $script:AppSearch.Add_TextChanged({ Show-Apps })
+$script:AppClaudeChk.Add_CheckedChanged({ $script:AppClaude = $script:AppClaudeChk.Checked; Show-Apps })
 $script:AppSysCheck.Add_CheckedChanged({ $script:AppShowSys = $script:AppSysCheck.Checked; Show-Apps })
 $script:AppList.Add_ColumnClick({
     param($s, $e)
@@ -2967,7 +2980,7 @@ $btnSpDel.ForeColor = (Rgb 8 30 20)
 $btnSpDel.FlatAppearance.BorderColor = $script:C.Good
 $btnSpDel.FlatAppearance.MouseOverBackColor = (Rgb 100 238 180)
 $btnSpWin = New-SpaceButton 'Nettoyage Windows' 170 624 $ry2 $false
-$btnSpProj = New-SpaceButton 'Nettoyer mes projets' 200 804 $ry2 $false
+$btnSpProj = New-SpaceButton 'Mes projets' 130 804 $ry2 $false
 
 $script:SpacePathLbl = New-Object System.Windows.Forms.Label
 $script:SpacePathLbl.ForeColor = $script:C.Accent2
@@ -3019,7 +3032,7 @@ function Set-SpaceBusy([bool]$busy) {
         $script:Indeter = $false; $script:Progress = 100
         Set-Status 'Espace disque : terminé' 'Résultat affiché dans la liste.'
     }
-    foreach ($b in @($btnSpScan, $btnSpBig, $btnSpUp, $btnSpOpen, $btnSpDel, $btnSpQuick, $btnSpWin, $btnSpProj, $btnSpZip, $btnSpCompact, $btnSpSmart, $btnSpUndo)) { $b.Enabled = -not $busy }
+    foreach ($b in @($btnSpScan, $btnSpBig, $btnSpUp, $btnSpOpen, $btnSpDel, $btnSpQuick, $btnSpWin, $btnSpProj, $btnSpClaude, $btnSpZip, $btnSpCompact, $btnSpSmart, $btnSpUndo)) { $b.Enabled = -not $busy }
     $script:SpaceCombo.Enabled = -not $busy
     if ($busy) { $script:Form.Cursor = [System.Windows.Forms.Cursors]::AppStarting } else { $script:Form.Cursor = [System.Windows.Forms.Cursors]::Default }
 }
@@ -3269,6 +3282,235 @@ function Find-ProjectJunk {
 }
 $btnSpProj.Add_Click({ Find-ProjectJunk })
 
+# ============================================================
+#  TRI DE CLAUDE : liste établie avec toi à partir de tes projets (rien n'est proposé hors de cette liste)
+# ============================================================
+$script:ClaudeInfo = @{}
+$script:ClaudeLog = Join-Path $script:DataDir 'tri-claude.log'
+$script:ClaudeNever = 'GameTrad|sauvegarde|\\bike2[12]$|ComfyUI_windows_portable|\\Epic Games|\\Android\\Sdk|\\\.git$|\\mtbe-ia$|\\final$|\\\.android$|\\UnrealProjects$'
+$script:ClaudeAppRx = 'Smart Backup'
+
+function Write-ClaudeLog([string]$line) {
+    try {
+        New-Item -ItemType Directory -Force -Path $script:DataDir | Out-Null
+        Add-Content -LiteralPath $script:ClaudeLog -Value ((Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + '|' + $line) -Encoding UTF8
+    } catch {}
+}
+
+# cherche un dossier par son nom (3 niveaux max), hors OneDrive, Windows, programmes, AppData
+function Find-NamedDir([string]$name, [string[]]$roots) {
+    $hits = New-Object System.Collections.Generic.List[string]
+    $q = New-Object System.Collections.Generic.Queue[object]
+    foreach ($r in $roots) { if ($r -and (Test-Path -LiteralPath $r)) { $q.Enqueue(@($r, 0)) } }
+    $n = 0
+    while ($q.Count -gt 0 -and $n -lt 4000) {
+        $it = $q.Dequeue(); $d = [string]$it[0]; $lvl = [int]$it[1]
+        $n++
+        try {
+            foreach ($sd in (New-Object System.IO.DirectoryInfo $d).GetDirectories()) {
+                if ($sd.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }
+                if ($sd.Name -ieq $name) { $hits.Add($sd.FullName); continue }
+                if ($lvl -ge 2) { continue }
+                if ($sd.Name -match '^(AppData|Windows|Program Files.*|ProgramData|\$Recycle\.Bin|System Volume Information|node_modules|\.git|OneDrive.*)$') { continue }
+                $q.Enqueue(@($sd.FullName, ($lvl + 1)))
+            }
+        } catch {}
+    }
+    return $hits.ToArray()
+}
+
+function Test-ClaudeBusyProcs {
+    $names = @()
+    foreach ($pr in @(Get-Process -ErrorAction SilentlyContinue)) {
+        if ($pr.ProcessName -match '^(UnrealEditor.*|ComfyUI.*|python.*|ffmpeg.*)$') { $names += $pr.ProcessName }
+    }
+    return @($names | Select-Object -Unique)
+}
+
+function Get-ClaudeCatalog([bool]$bikesDone) {
+    $c = New-Object System.Collections.ArrayList
+    $add = {
+        param($path, [string]$cat, [string]$adv, [bool]$idle, [string]$kind)
+        if ($path -and (Test-Path -LiteralPath $path) -and ([string]$path -notmatch $script:ClaudeNever)) {
+            [void]$c.Add([pscustomobject]@{ Path = [string]$path; Cat = $cat; Advice = $adv; Idle = $idle; Kind = $kind })
+        }
+    }
+    $sd = $env:SystemDrive + '\'
+    $up = $env:USERPROFILE
+    $la = $env:LOCALAPPDATA
+    $mt = Join-Path $sd 'mtbe-ia'
+    & $add (Join-Path $mt 'comfy.7z') 'ok' 'Archive d''installation de ComfyUI, déjà installé : sans risque.' $false 'trash'
+    & $add (Join-Path $la 'pip\Cache') 'ok' 'Cache pip (Python) : se recrée tout seul.' $false 'trash'
+    & $add (Join-Path $la 'npm-cache') 'ok' 'Cache npm : se recrée tout seul.' $false 'trash'
+    & $add (Join-Path $up '.npm\_cacache') 'ok' 'Cache npm : se recrée tout seul.' $false 'trash'
+    & $add (Join-Path $up '.gradle\caches') 'ok' 'Cache Gradle (Android) : se recrée au prochain build.' $false 'trash'
+    & $add (Join-Path $up '.android\cache') 'ok' 'Cache Android : se recrée tout seul.' $false 'trash'
+    & $add (Join-Path $up '.android\avd') 'care' 'Émulateurs Android : à recréer si besoin, tes réglages seront perdus.' $false 'trash'
+    & $add (Join-Path $up '.cache\huggingface') 'care' 'Modèles IA en cache : se retéléchargent, mais c''est long.' $false 'trash'
+    & $add (Join-Path $la 'UnrealEngine') 'care' 'Caches et journaux Unreal : se recréent (ferme Unreal avant).' $true 'trash'
+    $ue = Join-Path $sd 'UnrealProjects'
+    & $add (Join-Path $ue 'CoachMTBE\Intermediate') 'care' 'Fichiers intermédiaires Unreal : se recréent (ferme Unreal avant).' $true 'trash'
+    & $add (Join-Path $ue 'CoachMTBE\DerivedDataCache') 'care' 'Cache Unreal : se recrée, mais le 1er lancement sera plus long.' $true 'trash'
+    $rd = Join-Path $ue 'renders'
+    if (Test-Path -LiteralPath $rd) {
+        try { foreach ($x in (New-Object System.IO.DirectoryInfo $rd).GetDirectories()) { if ($x.Name -ine 'final') { & $add $x.FullName 'care' 'Rendu Unreal intermédiaire : garde « final ». À supprimer seulement si la vidéo finale est livrée.' $true 'trash' } } } catch {}
+        try { foreach ($x in (New-Object System.IO.DirectoryInfo $rd).GetFiles()) { & $add $x.FullName 'care' 'Rendu Unreal intermédiaire : à supprimer seulement si la vidéo finale est livrée.' $true 'trash' } } catch {}
+    }
+    $userRoots = @($up, [Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('MyDocuments'), $sd) | Where-Object { $_ -and ($_ -notmatch 'OneDrive') }
+    foreach ($cw in @(Find-NamedDir 'mtb-carto-work' $userRoots)) {
+        & $add (Join-Path $cw 'data') 'care' 'Données cartographiques : se re-téléchargent. Les sauvegardes ne sont jamais touchées.' $false 'trash'
+        & $add (Join-Path $cw 'dem-cache') 'care' 'Cache de relief : se recrée.' $false 'trash'
+    }
+    foreach ($rc in @(Find-NamedDir 'Roue.caree.mtb' $userRoots)) {
+        & $add (Join-Path $rc 'node_modules') 'ok' 'Dépendances du projet : se réinstallent avec « npm install ».' $false 'trash'
+    }
+    if ($bikesDone -and (Test-Path -LiteralPath $mt)) {
+        try {
+            foreach ($b in (New-Object System.IO.DirectoryInfo $mt).GetDirectories()) {
+                if ($b.Name -match '^bike(\d+)$') {
+                    $num = [int]$Matches[1]
+                    if ($num -ge 2 -and $num -le 20) { & $add $b.FullName 'care' ('Essai vidéo ' + $b.Name + ' : à supprimer seulement si la vidéo finale est livrée et sauvegardée.') $true 'trash' }
+                }
+            }
+        } catch {}
+    }
+    # OneDrive : libérer de la place en gardant les fichiers dans le cloud
+    $od = $env:OneDrive
+    if ($od) {
+        foreach ($nm in @('enduro regagnas', 'Sans titre2(1)')) {
+            foreach ($f in @(Find-NamedDir $nm @((Join-Path $od 'Applications\Desktop'), (Join-Path $od 'Desktop')))) {
+                & $add $f 'care' 'Fichiers OneDrive : « Libérer de l''espace » les garde dans le cloud. Vérifie la coche verte avant.' $false 'onedrive'
+            }
+        }
+    }
+    return @($c.ToArray())
+}
+
+function Find-ClaudeSort {
+    if ($script:SpaceBusy) { return }
+    $script:SpaceCancel = $false
+    Set-SpaceBusy $true
+    $res = New-Object System.Collections.ArrayList
+    try {
+        $script:SpaceMode = 'claude'
+        $script:SpacePath = ''
+        $script:SpacePathLbl.Text = 'Tri de Claude : seulement ce qui existe vraiment sur ce PC. Les lignes « SÛR » sont déjà cochées.'
+        $script:SpaceList.Items.Clear()
+        $script:SpaceEntries = @()
+        $script:ClaudeInfo = @{}
+        $script:SpaceMsg.Text = 'Je cherche les éléments de la liste sur ton PC...'
+        [System.Windows.Forms.Application]::DoEvents()
+        $cat = @(Get-ClaudeCatalog ([bool]$script:ClaudeBikeChk.Checked))
+        $i = 0
+        foreach ($e in $cat) {
+            if ($script:SpaceCancel) { break }
+            $i++
+            $script:SpaceMsg.Text = "Mesure $i/$($cat.Count) : " + $e.Path
+            [System.Windows.Forms.Application]::DoEvents()
+            $sz = [double]0
+            try {
+                if (Test-Path -LiteralPath $e.Path -PathType Container) {
+                    $szr = @(Get-DirBytes $e.Path)
+                    if ($szr.Count -gt 0) { $sz = [double]$szr[$szr.Count - 1] }
+                    if ($sz -lt 0) { break }
+                } else { $sz = [double](New-Object System.IO.FileInfo $e.Path).Length }
+            } catch { continue }
+            if ($sz -lt 5MB) { continue }
+            $lbl = 'SÛR : '; if ($e.Cat -eq 'care') { $lbl = 'PRUDENCE : ' }
+            $isDir = (Test-Path -LiteralPath $e.Path -PathType Container)
+            $script:ClaudeInfo[$e.Path.ToLower()] = @{ Cat = $e.Cat; Idle = $e.Idle; Kind = $e.Kind; Size = $sz }
+            [void]$res.Add([pscustomobject]@{ Name = $e.Path; Path = $e.Path; IsDir = $isDir; Size = $sz; Advice = ($lbl + $e.Advice) })
+            $script:SpaceEntries = @($res)
+            Show-SpaceList
+        }
+        $script:SpaceEntries = @($res)
+        Show-SpaceList
+        $okSz = [double]0; $careSz = [double]0
+        foreach ($x in $res) {
+            $inf = $script:ClaudeInfo[([string]$x.Path).ToLower()]
+            if ($inf.Cat -eq 'ok') { $okSz += $x.Size } else { $careSz += $x.Size }
+        }
+        foreach ($li in $script:SpaceList.Items) {
+            $inf = $script:ClaudeInfo[([string]$li.Tag).ToLower()]
+            if ($inf -and $inf.Cat -eq 'ok') { $li.Selected = $true }
+        }
+        if ($res.Count -eq 0) { $script:SpaceMsg.Text = 'Je n''ai rien trouvé de ma liste sur ce PC : tout est déjà propre.' }
+        else { $script:SpaceMsg.Text = 'SÛR (déjà coché) : ' + (Format-Size $okSz) + '. PRUDENCE (non coché, à valider toi-même) : ' + (Format-Size $careSz) + '. Vérifie la liste, puis « Mettre à la Corbeille ». Aucun original n''est proposé.' }
+    } catch {
+        $script:SpaceMsg.Text = 'Le tri a rencontré un problème : ' + $_.Exception.Message
+    } finally { Set-SpaceBusy $false }
+}
+
+function Invoke-ClaudeDelete {
+    if ($script:SpaceBusy) { return }
+    $sel = New-Object System.Collections.ArrayList
+    foreach ($it in $script:SpaceList.SelectedItems) {
+        $p = [string]$it.Tag
+        $inf = $script:ClaudeInfo[$p.ToLower()]
+        if (-not $inf) { continue }
+        if ($p -match $script:ClaudeNever) { continue }
+        [void]$sel.Add([pscustomobject]@{ Path = $p; Cat = $inf.Cat; Idle = [bool]$inf.Idle; Kind = $inf.Kind; Size = [double]$inf.Size })
+    }
+    if ($sel.Count -eq 0) { $script:SpaceMsg.Text = 'Rien de sélectionné dans la liste de Claude.'; return }
+    $needIdle = @($sel | Where-Object { $_.Idle }).Count -gt 0
+    if ($needIdle) {
+        $busyP = @(Test-ClaudeBusyProcs)
+        if ($busyP.Count -gt 0) {
+            $script:SpaceMsg.Text = 'Je refuse pour l''instant : ' + ($busyP -join ', ') + ' tourne encore (rendu ou éditeur). Ferme-le puis recommence.'
+            return
+        }
+    }
+    $tot = [double]0; foreach ($x in $sel) { $tot += $x.Size }
+    $od = @($sel | Where-Object { $_.Kind -eq 'onedrive' })
+    $tr = @($sel | Where-Object { $_.Kind -ne 'onedrive' })
+    $q = 'Voici ce que je vais faire :'
+    if ($tr.Count -gt 0) { $q += "`n- Mettre $($tr.Count) élément(s) à la Corbeille (" + (Format-Size (($tr | Measure-Object -Property Size -Sum).Sum)) + ')' }
+    if ($od.Count -gt 0) { $q += "`n- Libérer l'espace de $($od.Count) dossier(s) OneDrive (les fichiers restent dans le cloud, seuls les fichiers déjà synchronisés sont concernés)" }
+    $q += "`n`n" + (($sel | Select-Object -First 8 | ForEach-Object { '- ' + $_.Path }) -join "`n")
+    if ($sel.Count -gt 8) { $q += "`n- ... et " + ($sel.Count - 8) + ' autre(s)' }
+    if (@($sel | Where-Object { $_.Cat -eq 'care' }).Count -gt 0) { $q += "`n`nAttention : certaines lignes sont en PRUDENCE. Vérifie qu'elles ne te servent plus." }
+    $q += "`n`nContinuer ?"
+    if ([System.Windows.Forms.MessageBox]::Show($q, 'Tri de Claude', 'YesNo', 'Question') -ne 'Yes') { return }
+    try { Add-Type -AssemblyName Microsoft.VisualBasic } catch {}
+    $done = 0; $freed = [double]0
+    $script:SpaceCancel = $false
+    Set-SpaceBusy $true
+    try {
+        foreach ($x in $sel) {
+            if ($script:SpaceCancel) { break }
+            $script:SpaceMsg.Text = 'En cours : ' + $x.Path
+            [System.Windows.Forms.Application]::DoEvents()
+            try {
+                if ($x.Kind -eq 'onedrive') {
+                    if ($x.Path.Contains('"')) { continue }
+                    $pr = Start-Process -FilePath 'attrib.exe' -ArgumentList ('+U -P /S /D "' + $x.Path + '\*"') -WindowStyle Hidden -Wait -PassThru
+                    Write-ClaudeLog ('ONEDRIVE_LIBERE|' + $x.Size + '|' + $x.Path + '|code ' + $pr.ExitCode)
+                    $done++
+                } else {
+                    if (Test-Path -LiteralPath $x.Path -PathType Container) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($x.Path, 'AllDialogs', 'SendToRecycleBin') }
+                    else { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($x.Path, 'AllDialogs', 'SendToRecycleBin') }
+                    if (-not (Test-Path -LiteralPath $x.Path)) { $done++; $freed += $x.Size; Write-ClaudeLog ('CORBEILLE|' + $x.Size + '|' + $x.Path) }
+                }
+            } catch { Write-ClaudeLog ('ECHEC|0|' + $x.Path + '|' + $_.Exception.Message) }
+        }
+    } finally { Set-SpaceBusy $false }
+    $keep = @($script:SpaceEntries | Where-Object { Test-Path -LiteralPath $_.Path })
+    $script:SpaceEntries = $keep
+    Show-SpaceList
+    $script:SpaceDrives = @(Get-SpaceDrives)
+    $script:DrivePanel.Invalidate()
+    $script:SpaceMsg.Text = "$done élément(s) traité(s), environ " + (Format-Size $freed) + ' à la Corbeille. Vide la Corbeille pour récupérer vraiment la place. Journal : ' + $script:ClaudeLog
+}
+
+$script:ClaudeBikeChk = New-Object System.Windows.Forms.CheckBox
+$script:ClaudeBikeChk.Text = 'Mes vidéos finales sont livrées (propose bike2 à bike20)'
+$script:ClaudeBikeChk.ForeColor = $script:C.Muted
+$script:ClaudeBikeChk.Font = New-Object System.Drawing.Font('Segoe UI', 9.5)
+$script:ClaudeBikeChk.AutoSize = $true
+$script:ClaudeBikeChk.Location = New-Object System.Drawing.Point(560, ($ry2 + 93))
+$pgSpace.Controls.Add($script:ClaudeBikeChk)
+$btnSpClaude.Add_Click({ Find-ClaudeSort })
+
 $btnSpScan.Add_Click({
     if ($script:SpaceCombo.SelectedIndex -lt 0) { return }
     Load-SpaceFolder ([string]$script:SpaceCombo.SelectedItem)
@@ -3415,8 +3657,8 @@ function Invoke-CompressFolder {
     else { $script:SpaceMsg.Text = 'La compression n''a pas pu se faire (disque non NTFS ou accès refusé).' }
 }
 
-$btnSpZip = New-SpaceButton 'Compresser le dossier sélectionné' 250 34 ($ry2 + 46)
-$btnSpCompact = New-SpaceButton 'Compactage Windows...' 210 294 ($ry2 + 46)
+$btnSpZip = New-SpaceButton 'Compresser le dossier' 190 34 ($ry2 + 46)
+$btnSpCompact = New-SpaceButton 'Compactage Windows...' 200 234 ($ry2 + 46)
 $btnSpCompact.Add_Click({ Show-CompactDialog })
 $btnSpZip.Add_Click({ Invoke-CompressFolder })
 
@@ -3654,8 +3896,9 @@ function Undo-SmartCompact {
     $script:SpaceMsg.Text = "$n fichier(s) décompressé(s) et remis comme avant" + $(if ($n -lt $todo.Count) { " ($($todo.Count - $n) n'ont pas pu l'être : fichier ouvert ou déplacé)." } else { '.' })
 }
 
-$btnSpSmart = New-SpaceButton 'Compacter pour moi' 200 514 ($ry2 + 46) $true
-$btnSpUndo = New-SpaceButton 'Annuler le compactage' 200 724 ($ry2 + 46)
+$btnSpSmart = New-SpaceButton 'Compacter pour moi' 170 444 ($ry2 + 46) $true
+$btnSpUndo = New-SpaceButton 'Annuler le compactage' 190 624 ($ry2 + 46)
+$btnSpClaude = New-SpaceButton 'Tri de Claude' 110 824 ($ry2 + 46) $true
 $btnSpSmart.Add_Click({ Invoke-SmartCompact })
 $btnSpUndo.Add_Click({ Undo-SmartCompact })
 
@@ -3676,6 +3919,7 @@ $script:SpaceList.Add_SelectedIndexChanged({
 $btnSpDel.Add_Click({
     if ($script:SpaceBusy) { return }
     if ($script:SpaceList.SelectedItems.Count -eq 0) { $script:SpaceMsg.Text = 'Sélectionne d''abord ce que tu veux supprimer.'; return }
+    if ($script:SpaceMode -eq 'claude') { Invoke-ClaudeDelete; return }
     $ok = @(); $skipped = 0; $tot = [double]0
     foreach ($it in $script:SpaceList.SelectedItems) {
         $p = [string]$it.Tag
