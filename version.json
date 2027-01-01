@@ -1,1 +1,1 @@
-{"version": "2.13.1", "file": "PCUpdateHub.ps1", "sha256": "6D3F5655624FC0998EE0C8089005C25855818D98F2B3F2D05507DFE68145EBA2", "notes": "Compactage : le resultat explique maintenant pourquoi des fichiers sont ignores."}
+{"version": "2.13.2", "file": "PCUpdateHub.ps1", "sha256": "657CE7DFB105B301742A6BE7136CFC948221F62EAB10857E2B22A1B3F72861F6", "notes": "Compactage : les dossiers OneDrive sont exclus (inutile et pouvait bloquer l'appli)."}

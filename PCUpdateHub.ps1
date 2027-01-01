@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.13.1'
+$script:AppVersion = '2.13.2'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -3380,6 +3380,8 @@ function Get-CompactCandidates {
         if ($r -and (Test-Path -LiteralPath $r)) { $roots += $r }
     }
     foreach ($d in $script:SpaceDrives) { if ($d.Name -ne ($env:SystemDrive + '\')) { $roots += $d.Name } }
+    # les dossiers synchronisés OneDrive sont exclus : les compresser est inutile et peut bloquer
+    $roots = @($roots | Where-Object { $_ -notmatch '\\OneDrive([\\ ]|$)' })
     $found = New-Object System.Collections.ArrayList
     $n = 0
     foreach ($root in ($roots | Select-Object -Unique)) {
@@ -3389,6 +3391,7 @@ function Get-CompactCandidates {
         while ($stack.Count -gt 0) {
             if ($script:SpaceCancel -or $found.Count -ge 3000) { return ,$found }
             $d = $stack.Pop()
+            if ($d -match '\\OneDrive([\\ ]|$)') { continue }
             if ($d -ne $root -and (Test-SpaceNoDelete $d)) { continue }
             if ($d -ne $root -and $d -match '\\(Steam|SteamLibrary|steamapps|Epic Games|Games|GOG Galaxy|node_modules|\.git)(\\|$)') { continue }
             try {
