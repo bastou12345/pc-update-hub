@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.10.0'
+$script:AppVersion = '2.11.0'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -2802,6 +2802,486 @@ $about.AutoSize = $true
 $about.Location = New-Object System.Drawing.Point(36, 392)
 $pgSet.Controls.Add($about)
 
+# ---------- Page : Espace disque ----------
+$pgSpace = New-Page 'space'
+New-Heading $pgSpace 'Espace disque' 'Vois ce qui prend de la place sur ton PC. Rien n''est supprimé sans ta confirmation (tout part dans la Corbeille).'
+$script:SpaceDrives = @()
+$script:SpaceCancel = $false
+$script:SpaceBusy = $false
+$script:SpaceEntries = @()
+$script:SpacePath = ''
+$script:SpaceMode = 'folder'
+
+function Get-SpaceDrives {
+    $l = @()
+    try {
+        foreach ($d in [System.IO.DriveInfo]::GetDrives()) {
+            if ($d.DriveType -eq 'Fixed' -and $d.IsReady) {
+                $l += [pscustomobject]@{ Name = $d.Name; Label = [string]$d.VolumeLabel; Total = [double]$d.TotalSize; Free = [double]$d.AvailableFreeSpace }
+            }
+        }
+    } catch {}
+    return ,$l
+}
+$script:SpaceDrives = @(Get-SpaceDrives)
+$driveRows = [Math]::Max(1, [Math]::Min(4, $script:SpaceDrives.Count))
+
+$script:DrivePanel = New-Object BufferedPanel
+$script:DrivePanel.BackColor = $script:C.Card
+$script:DrivePanel.Location = New-Object System.Drawing.Point(34, 100)
+$script:DrivePanel.Size = New-Object System.Drawing.Size(900, (16 + 58 * $driveRows))
+$script:DrivePanel.Add_Paint({
+    param($s, $e)
+    $g = $e.Graphics
+    $g.SmoothingMode = 'AntiAlias'
+    $fT = New-Object System.Drawing.Font('Segoe UI Semibold', 11)
+    $fS = New-Object System.Drawing.Font('Segoe UI', 10)
+    $bT = New-Object System.Drawing.SolidBrush($script:C.Text)
+    $bM = New-Object System.Drawing.SolidBrush($script:C.Muted)
+    $bBg = New-Object System.Drawing.SolidBrush((Rgb 44 49 70))
+    $i = 0
+    foreach ($d in @($script:SpaceDrives | Select-Object -First 4)) {
+        $y = 10 + 58 * $i
+        $used = $d.Total - $d.Free
+        $pct = 0; if ($d.Total -gt 0) { $pct = $used / $d.Total }
+        $name = $d.Name; if ($d.Label) { $name += '  (' + $d.Label + ')' }
+        $g.DrawString($name, $fT, $bT, 14, $y)
+        $txt = (Format-Size $d.Free) + ' libres sur ' + (Format-Size $d.Total) + '  -  ' + ('{0:N0} %' -f ($pct * 100)) + ' utilisé'
+        $sz = $g.MeasureString($txt, $fS)
+        $g.DrawString($txt, $fS, $bM, [single]($s.Width - 14 - $sz.Width), [single]($y + 2))
+        $bw = $s.Width - 28
+        $g.FillRectangle($bBg, 14, ($y + 28), $bw, 12)
+        $col = $script:C.Accent
+        if ($pct -ge 0.9) { $col = (Rgb 255 99 110) } elseif ($pct -ge 0.8) { $col = $script:C.Warn }
+        $bf = New-Object System.Drawing.SolidBrush($col)
+        $g.FillRectangle($bf, 14, ($y + 28), [int]($bw * $pct), 12)
+        $bf.Dispose()
+        $i++
+    }
+    if ($script:SpaceDrives.Count -eq 0) { $g.DrawString('Aucun disque détecté.', $fS, $bM, 14, 14) }
+    $fT.Dispose(); $fS.Dispose(); $bT.Dispose(); $bM.Dispose(); $bBg.Dispose()
+})
+$pgSpace.Controls.Add($script:DrivePanel)
+
+$ry = 100 + (16 + 58 * $driveRows) + 14
+$script:SpaceCombo = New-Object System.Windows.Forms.ComboBox
+$script:SpaceCombo.DropDownStyle = 'DropDownList'
+$script:SpaceCombo.Font = New-Object System.Drawing.Font('Segoe UI', 11)
+$script:SpaceCombo.Location = New-Object System.Drawing.Point(34, ($ry + 3))
+$script:SpaceCombo.Size = New-Object System.Drawing.Size(90, 30)
+foreach ($d in $script:SpaceDrives) { [void]$script:SpaceCombo.Items.Add($d.Name) }
+if ($script:SpaceCombo.Items.Count -gt 0) { $script:SpaceCombo.SelectedIndex = 0 }
+$pgSpace.Controls.Add($script:SpaceCombo)
+
+function New-SpaceButton([string]$text, [int]$w, [int]$x, [int]$y, [bool]$primary = $false) {
+    $b = New-FlatButton $text $w 36 $primary
+    $b.Location = New-Object System.Drawing.Point($x, $y)
+    $pgSpace.Controls.Add($b)
+    return $b
+}
+$btnSpScan = New-SpaceButton 'Analyser ce disque' 190 134 $ry $true
+$btnSpBig  = New-SpaceButton 'Trouver les gros fichiers' 220 334 $ry $false
+$btnSpStop = New-SpaceButton 'Arrêter' 100 564 $ry $false
+$btnSpStop.Enabled = $false
+$btnSpQuick = New-SpaceButton 'Fichiers temporaires et Corbeille' 270 674 $ry $false
+$ry2 = $ry + 46
+$btnSpUp   = New-SpaceButton '↑ Dossier parent' 160 34 $ry2 $false
+$btnSpOpen = New-SpaceButton 'Ouvrir dans Windows' 200 204 $ry2 $false
+$btnSpDel  = New-SpaceButton 'Mettre à la Corbeille' 240 414 $ry2 $false
+$btnSpDel.BackColor = $script:C.Good
+$btnSpDel.ForeColor = (Rgb 8 30 20)
+$btnSpDel.FlatAppearance.BorderColor = $script:C.Good
+$btnSpDel.FlatAppearance.MouseOverBackColor = (Rgb 100 238 180)
+$btnSpWin = New-SpaceButton 'Nettoyage de disque Windows' 260 664 $ry2 $false
+
+$script:SpacePathLbl = New-Object System.Windows.Forms.Label
+$script:SpacePathLbl.ForeColor = $script:C.Accent2
+$script:SpacePathLbl.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 10.5)
+$script:SpacePathLbl.Location = New-Object System.Drawing.Point(36, ($ry2 + 94))
+$script:SpacePathLbl.Size = New-Object System.Drawing.Size(900, 24)
+$pgSpace.Controls.Add($script:SpacePathLbl)
+
+$script:SpaceList = New-Object System.Windows.Forms.ListView
+$script:SpaceList.View = 'Details'
+$script:SpaceList.FullRowSelect = $true
+$script:SpaceList.MultiSelect = $true
+$script:SpaceList.HideSelection = $false
+$script:SpaceList.BorderStyle = 'None'
+$script:SpaceList.BackColor = $script:C.Card
+$script:SpaceList.ForeColor = $script:C.Text
+$script:SpaceList.Font = New-Object System.Drawing.Font('Segoe UI', 10.5)
+[void]$script:SpaceList.Columns.Add('Nom', 330)
+[void]$script:SpaceList.Columns.Add('Taille', 100)
+[void]$script:SpaceList.Columns.Add('Part', 70)
+[void]$script:SpaceList.Columns.Add('Mon conseil', 330)
+$script:SpaceList.Location = New-Object System.Drawing.Point(34, ($ry2 + 122))
+$script:SpaceList.Size = New-Object System.Drawing.Size(900, 300)
+$pgSpace.Controls.Add($script:SpaceList)
+
+$script:SpaceMsg = New-Object System.Windows.Forms.Label
+$script:SpaceMsg.ForeColor = $script:C.Muted
+$script:SpaceMsg.Font = New-Object System.Drawing.Font('Segoe UI', 10.5)
+$script:SpaceMsg.Location = New-Object System.Drawing.Point(34, ($ry2 + 430))
+$script:SpaceMsg.Size = New-Object System.Drawing.Size(900, 60)
+$script:SpaceMsg.Text = 'Choisis un disque puis clique sur « Analyser ce disque » : je liste ses dossiers du plus gros au plus petit. Double-clique sur un dossier pour voir ce qu''il contient.'
+$pgSpace.Controls.Add($script:SpaceMsg)
+
+function Set-SpaceBusy([bool]$busy) {
+    $script:SpaceBusy = $busy
+    $btnSpStop.Enabled = $busy
+    foreach ($b in @($btnSpScan, $btnSpBig, $btnSpUp, $btnSpOpen, $btnSpDel, $btnSpQuick, $btnSpWin, $btnSpZip, $btnSpCompact)) { $b.Enabled = -not $busy }
+    $script:SpaceCombo.Enabled = -not $busy
+    if ($busy) { $script:Form.Cursor = [System.Windows.Forms.Cursors]::AppStarting } else { $script:Form.Cursor = [System.Windows.Forms.Cursors]::Default }
+}
+
+# Taille d'un dossier (sans suivre les raccourcis de dossiers). Renvoie -1 si l'utilisateur arrete.
+# Si $big est fourni : on y range aussi les fichiers d'au moins $minBig octets.
+function Get-DirBytes([string]$path, $big = $null, [double]$minBig = 0, [bool]$skipProtected = $false) {
+    $total = [double]0
+    $n = 0
+    $stack = New-Object System.Collections.Generic.Stack[string]
+    $stack.Push($path)
+    while ($stack.Count -gt 0) {
+        if ($script:SpaceCancel) { return -1 }
+        $d = $stack.Pop()
+        if ($skipProtected -and $d -ne $path -and (Test-BrowseProtected $d)) { continue }
+        try {
+            $di = New-Object System.IO.DirectoryInfo $d
+            foreach ($f in $di.GetFiles()) {
+                $total += [double]$f.Length
+                if ($null -ne $big -and [double]$f.Length -ge $minBig) { [void]$big.Add([pscustomobject]@{ Path = $f.FullName; Size = [double]$f.Length; Date = $f.LastWriteTime }) }
+            }
+            foreach ($s in $di.GetDirectories()) {
+                if (-not ($s.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { $stack.Push($s.FullName) }
+            }
+        } catch {}
+        $n++
+        if (($n % 100) -eq 0) {
+            $script:SpaceMsg.Text = 'Analyse en cours : ' + $d
+            [System.Windows.Forms.Application]::DoEvents()
+        }
+    }
+    return $total
+}
+
+# Ce que je refuse toujours de supprimer (en plus des dossiers Windows et programmes)
+function Test-SpaceNoDelete([string]$path) {
+    if (Test-BrowseProtected $path) { return $true }
+    $leaf = Split-Path -Leaf $path
+    if ($leaf -match '^(pagefile|hiberfil|swapfile)\.sys$|^(bootmgr|BOOTNXT|DumpStack\.log(\.tmp)?)$') { return $true }
+    if ($path -match '^[A-Za-z]:\\(Users|Recovery|Boot|EFI|PerfLogs|Documents and Settings)\\?$') { return $true }
+    if ($path -match '^[A-Za-z]:\\Users\\[^\\]+\\?$') { return $true }
+    try { if ($path.TrimEnd('\') -eq $env:USERPROFILE.TrimEnd('\')) { return $true } } catch {}
+    return $false
+}
+
+function Get-SpaceAdvice([string]$path, [bool]$isDir) {
+    if (Test-SpaceNoDelete $path) { return 'Système ou programmes : ne pas toucher' }
+    $leaf = Split-Path -Leaf $path
+    if ($leaf -match '^(pagefile|hiberfil|swapfile)\.sys$') { return 'Fichier Windows : ne pas toucher' }
+    if ($isDir) {
+        if ($path -match '\\Downloads$') { return 'Vieux téléchargements : à trier' }
+        if ($path -match '\\(Windows|Program Files|Program Files \(x86\)|ProgramData)$') { return 'Système ou programmes : ne pas toucher' }
+        return 'Ouvre-le (double-clic) pour voir le détail'
+    }
+    switch -Regex ($leaf) {
+        '\.(iso|img)$' { return 'Image disque : souvent inutile après installation' }
+        '\.(zip|rar|7z)$' { return 'Archive : à supprimer si déjà décompressée' }
+        '\.(msi|exe)$' { return 'Installateur : à supprimer si déjà installé' }
+        '\.(mp4|mkv|avi|mov)$' { return 'Vidéo : garde-la ou déplace-la sur un disque externe' }
+        '\.(vhdx|vmdk|vdi)$' { return 'Machine virtuelle : gros fichier, à vérifier' }
+        '\.(tmp|log|dmp)$' { return 'Fichier temporaire : sans risque en général' }
+        default { return 'À toi de voir' }
+    }
+}
+
+function Show-SpaceList {
+    $e = @($script:SpaceEntries | Sort-Object Size -Descending)
+    $sum = [double]0
+    foreach ($x in $e) { $sum += [Math]::Max(0, $x.Size) }
+    $script:SpaceList.BeginUpdate()
+    $script:SpaceList.Items.Clear()
+    foreach ($x in $e) {
+        $nm = $x.Name; if ($x.IsDir) { $nm = '[Dossier]  ' + $nm }
+        $li = New-Object System.Windows.Forms.ListViewItem($nm)
+        [void]$li.SubItems.Add((Format-Size $x.Size))
+        $part = ''; if ($sum -gt 0) { $part = ('{0:N0} %' -f (100 * $x.Size / $sum)) }
+        [void]$li.SubItems.Add($part)
+        [void]$li.SubItems.Add($x.Advice)
+        $li.Tag = $x.Path
+        if ($x.Advice -like 'Système*' -or $x.Advice -like 'Fichier Windows*') { $li.ForeColor = $script:C.Muted }
+        [void]$script:SpaceList.Items.Add($li)
+    }
+    $script:SpaceList.EndUpdate()
+    Fit-LastColumn $script:SpaceList
+}
+
+function Load-SpaceFolder([string]$path) {
+    if ($script:SpaceBusy -or -not $path) { return }
+    $script:SpaceCancel = $false
+    Set-SpaceBusy $true
+    try {
+        $script:SpaceMode = 'folder'
+        $script:SpacePath = $path
+        $script:SpacePathLbl.Text = $path
+        $script:SpaceEntries = @()
+        $script:SpaceList.Items.Clear()
+        $di = New-Object System.IO.DirectoryInfo $path
+        $items = @()
+        try { $items += @($di.GetDirectories()) } catch {}
+        try { $items += @($di.GetFiles()) } catch {}
+        $i = 0; $stopped = $false
+        $res = @()
+        foreach ($it in $items) {
+            $i++
+            $isDir = ($it -is [System.IO.DirectoryInfo])
+            $script:SpaceMsg.Text = "Calcul $i/$($items.Count) : $($it.Name)..."
+            [System.Windows.Forms.Application]::DoEvents()
+            if ($script:SpaceCancel) { $stopped = $true; break }
+            $sz = [double]0
+            if ($isDir) {
+                if ($it.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }
+                $sz = Get-DirBytes $it.FullName
+                if ($sz -lt 0) { $stopped = $true; break }
+            } else { $sz = [double]$it.Length }
+            $res += [pscustomobject]@{ Name = $it.Name; Path = $it.FullName; IsDir = $isDir; Size = $sz; Advice = (Get-SpaceAdvice $it.FullName $isDir) }
+            $script:SpaceEntries = $res
+        }
+        $script:SpaceEntries = $res
+        Show-SpaceList
+        $tot = [double]0; foreach ($x in $res) { $tot += $x.Size }
+        if ($stopped) { $script:SpaceMsg.Text = 'Analyse arrêtée : résultat partiel (' + (Format-Size $tot) + ' vus).' }
+        else { $script:SpaceMsg.Text = 'Total de ce dossier : ' + (Format-Size $tot) + '. Double-clique sur un dossier pour voir son contenu, ou sélectionne des éléments puis « Mettre à la Corbeille ».' }
+    } catch {
+        $script:SpaceMsg.Text = 'Impossible de lire ce dossier.'
+    } finally { Set-SpaceBusy $false }
+}
+
+function Find-BigFiles {
+    if ($script:SpaceBusy -or $script:SpaceCombo.SelectedIndex -lt 0) { return }
+    $root = [string]$script:SpaceCombo.SelectedItem
+    $script:SpaceCancel = $false
+    Set-SpaceBusy $true
+    try {
+        $script:SpaceMode = 'big'
+        $script:SpacePath = ''
+        $script:SpacePathLbl.Text = 'Gros fichiers (plus de 500 Mo) sur ' + $root + ' - hors Windows et programmes'
+        $script:SpaceList.Items.Clear()
+        $big = New-Object System.Collections.ArrayList
+        $r = Get-DirBytes $root $big (500MB) $true
+        $res = @()
+        foreach ($b in $big) { $res += [pscustomobject]@{ Name = $b.Path; Path = $b.Path; IsDir = $false; Size = $b.Size; Advice = (Get-SpaceAdvice $b.Path $false) } }
+        $script:SpaceEntries = $res
+        Show-SpaceList
+        $tot = [double]0; foreach ($x in $res) { $tot += $x.Size }
+        $pre = ''; if ($r -lt 0) { $pre = 'Recherche arrêtée (résultat partiel). ' }
+        $script:SpaceMsg.Text = $pre + "$($res.Count) gros fichier(s) trouvé(s), ensemble : " + (Format-Size $tot) + '. Sélectionne ceux dont tu n''as plus besoin puis « Mettre à la Corbeille ».'
+    } catch {
+        $script:SpaceMsg.Text = 'La recherche a rencontré un problème.'
+    } finally { Set-SpaceBusy $false }
+}
+
+$btnSpScan.Add_Click({
+    if ($script:SpaceCombo.SelectedIndex -lt 0) { return }
+    Load-SpaceFolder ([string]$script:SpaceCombo.SelectedItem)
+})
+$btnSpBig.Add_Click({ Find-BigFiles })
+$btnSpStop.Add_Click({ $script:SpaceCancel = $true })
+$btnSpUp.Add_Click({
+    if ($script:SpaceMode -ne 'folder' -or -not $script:SpacePath) { return }
+    $par = ''
+    try { $par = Split-Path -Parent $script:SpacePath } catch {}
+    if ($par) { Load-SpaceFolder $par } else { $script:SpaceMsg.Text = 'Tu es déjà à la racine du disque.' }
+})
+$btnSpOpen.Add_Click({
+    try {
+        if ($script:SpaceList.SelectedItems.Count -gt 0) {
+            $p = [string]$script:SpaceList.SelectedItems[0].Tag
+            if (Test-Path -LiteralPath $p -PathType Container) { Start-Process explorer.exe -ArgumentList ('"' + $p + '"') }
+            else { Start-Process explorer.exe -ArgumentList ('/select,"' + $p + '"') }
+        } elseif ($script:SpacePath) { Start-Process explorer.exe -ArgumentList ('"' + $script:SpacePath + '"') }
+    } catch { $script:SpaceMsg.Text = 'Impossible d''ouvrir cet élément.' }
+})
+$btnSpWin.Add_Click({ try { Start-Process cleanmgr.exe } catch { $script:SpaceMsg.Text = 'Nettoyage de disque introuvable sur ce PC.' } })
+$btnSpQuick.Add_Click({
+    Show-Page 'clean'
+    Show-CleanTab 'clean'
+    try { Scan-Clean } catch {}
+})
+# ---------- Compactage : gagner de la place avec Windows (chaque action est confirmée) ----------
+function Get-HiberBytes {
+    try { $f = Get-Item -LiteralPath (Join-Path $env:SystemDrive 'hiberfil.sys') -Force -ErrorAction Stop; return [double]$f.Length } catch { return 0 }
+}
+
+function Invoke-Elevated([string]$exe, [string]$cmdArgs) {
+    try {
+        $p = Start-Process -FilePath $exe -ArgumentList $cmdArgs -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop
+        return ($p.ExitCode -eq 0)
+    } catch { return $false }
+}
+
+function Show-CompactDialog {
+    if ($script:SpaceBusy) { return }
+    $hib = Get-HiberBytes
+    $hibTxt = 'Fichier d''hibernation : désactive la mise en veille prolongée et libère ce fichier (environ 50 % de ta RAM).'
+    if ($hib -gt 0) { $hibTxt = 'Fichier d''hibernation : libère ' + (Format-Size $hib) + ' (désactive la mise en veille prolongée ; le démarrage rapide est aussi désactivé).' }
+    $opts = @(
+        @{ Key = 'winsxs'; Text = 'Nettoyer les composants Windows (WinSxS) : supprime les anciennes versions de mises à jour. Gain variable, souvent 1 à 5 Go. Sans risque, mais peut durer plusieurs minutes.'; On = $true },
+        @{ Key = 'compactos'; Text = 'Compresser Windows (Compact OS) : gain estimé 2 à 3 Go, réversible. Peut ralentir très légèrement un vieux PC ; sans effet notable sur un PC récent.'; On = $false },
+        @{ Key = 'hiber'; Text = $hibTxt; On = $false },
+        @{ Key = 'restore'; Text = 'Points de restauration : supprime le plus ancien. Gain variable. Irréversible : tu ne pourras plus revenir à ce point.'; On = $false }
+    )
+    $f = New-Object System.Windows.Forms.Form
+    $f.Text = 'Compactage : gagner de la place'
+    $f.StartPosition = 'CenterParent'
+    $f.FormBorderStyle = 'FixedDialog'
+    $f.MaximizeBox = $false; $f.MinimizeBox = $false
+    $f.ClientSize = New-Object System.Drawing.Size(720, 420)
+    $f.BackColor = $script:C.Bg
+    $f.ForeColor = $script:C.Text
+    $l = New-Object System.Windows.Forms.Label
+    $l.Text = 'Coche ce que tu veux faire. Windows te demandera l''autorisation administrateur, et je te redemande confirmation avant de lancer.'
+    $l.Font = New-Object System.Drawing.Font('Segoe UI', 10)
+    $l.ForeColor = $script:C.Muted
+    $l.Location = New-Object System.Drawing.Point(20, 16)
+    $l.Size = New-Object System.Drawing.Size(680, 44)
+    $f.Controls.Add($l)
+    $y = 70; $boxes = @{}
+    foreach ($o in $opts) {
+        $cb = New-Object System.Windows.Forms.CheckBox
+        $cb.Text = $o.Text
+        $cb.Checked = $o.On
+        $cb.Font = New-Object System.Drawing.Font('Segoe UI', 10)
+        $cb.ForeColor = $script:C.Text
+        $cb.Location = New-Object System.Drawing.Point(20, $y)
+        $cb.Size = New-Object System.Drawing.Size(680, 58)
+        $f.Controls.Add($cb)
+        $boxes[$o.Key] = $cb
+        $y += 66
+    }
+    $go = New-FlatButton 'Lancer' 160 38 $true
+    $go.Location = New-Object System.Drawing.Point(360, 364)
+    $go.DialogResult = 'OK'
+    $f.Controls.Add($go)
+    $no = New-FlatButton 'Annuler' 160 38 $false
+    $no.Location = New-Object System.Drawing.Point(540, 364)
+    $no.DialogResult = 'Cancel'
+    $f.Controls.Add($no)
+    $f.AcceptButton = $go; $f.CancelButton = $no
+    $res = $f.ShowDialog($script:Form)
+    $f.Dispose()
+    if ($res -ne 'OK') { return }
+    $sel = @($opts | Where-Object { $boxes[$_.Key].Checked } | ForEach-Object { $_.Key })
+    if ($sel.Count -eq 0) { $script:SpaceMsg.Text = 'Aucune action choisie.'; return }
+    $q = "Lancer $($sel.Count) action(s) de compactage ?`n`n" + (($opts | Where-Object { $sel -contains $_.Key } | ForEach-Object { '- ' + ($_.Text -split ' : ')[0] }) -join "`n") + "`n`nCela peut prendre plusieurs minutes. Ne ferme pas le programme."
+    if ([System.Windows.Forms.MessageBox]::Show($q, 'Confirmation', 'YesNo', 'Warning') -ne 'Yes') { return }
+    $before = [double]0
+    try { $before = [double](New-Object System.IO.DriveInfo $env:SystemDrive).AvailableFreeSpace } catch {}
+    Set-SpaceBusy $true
+    $report = @()
+    try {
+        foreach ($k in $sel) {
+            $script:SpaceMsg.Text = 'En cours : ' + $k + ' ... (accepte la fenêtre Windows si elle apparaît)'
+            [System.Windows.Forms.Application]::DoEvents()
+            $ok = $false
+            switch ($k) {
+                'winsxs' { $ok = Invoke-Elevated 'dism.exe' '/Online /Cleanup-Image /StartComponentCleanup' }
+                'compactos' { $ok = Invoke-Elevated 'compact.exe' '/CompactOS:always' }
+                'hiber' { $ok = Invoke-Elevated 'powercfg.exe' '/hibernate off' }
+                'restore' { $ok = Invoke-Elevated 'vssadmin.exe' ('delete shadows /for=' + $env:SystemDrive + ' /oldest /quiet') }
+            }
+            $st = 'échec ou refusé'; if ($ok) { $st = 'terminé' }
+            $report += ($k + ' : ' + $st)
+        }
+    } finally { Set-SpaceBusy $false }
+    $after = $before
+    try { $after = [double](New-Object System.IO.DriveInfo $env:SystemDrive).AvailableFreeSpace } catch {}
+    $gain = $after - $before
+    $script:SpaceDrives = @(Get-SpaceDrives)
+    $script:DrivePanel.Invalidate()
+    $msg = 'Compactage fini. ' + ($report -join ' ; ') + '. Espace libre gagné : ' + (Format-Size ([Math]::Max(0, $gain))) + '.'
+    if ($sel -contains 'compactos') { $msg += ' (Le gain de Compact OS peut mettre quelques instants à apparaître.)' }
+    $script:SpaceMsg.Text = $msg
+}
+
+# Compresser le dossier selectionne (NTFS) : reversible, aucun fichier supprime
+function Invoke-CompressFolder {
+    if ($script:SpaceBusy) { return }
+    if ($script:SpaceList.SelectedItems.Count -ne 1) { $script:SpaceMsg.Text = 'Sélectionne un seul dossier à compresser.'; return }
+    $p = [string]$script:SpaceList.SelectedItems[0].Tag
+    if (-not (Test-Path -LiteralPath $p -PathType Container) -or (Test-SpaceNoDelete $p)) { $script:SpaceMsg.Text = 'Je ne compresse que tes propres dossiers (pas le système ni les programmes).'; return }
+    $q = 'Compresser ce dossier pour gagner de la place ?' + "`n`n" + $p + "`n`nAucun fichier n'est supprimé, tu les ouvres comme avant (un peu plus lent sur un vieux disque). Mieux vaut éviter les dossiers de jeux ou de vidéos, déjà compressés."
+    if ([System.Windows.Forms.MessageBox]::Show($q, 'Compresser un dossier', 'YesNo', 'Question') -ne 'Yes') { return }
+    Set-SpaceBusy $true
+    $script:SpaceMsg.Text = 'Compression en cours...'
+    [System.Windows.Forms.Application]::DoEvents()
+    $ok = $false
+    try {
+        $pr = Start-Process -FilePath 'compact.exe' -ArgumentList ('/c /s:"' + $p + '" /i /q') -WindowStyle Hidden -Wait -PassThru
+        $ok = ($pr.ExitCode -eq 0)
+    } catch {}
+    Set-SpaceBusy $false
+    $script:SpaceDrives = @(Get-SpaceDrives)
+    $script:DrivePanel.Invalidate()
+    if ($ok) { $script:SpaceMsg.Text = 'Dossier compressé. Clique sur Analyser pour voir la taille sur le disque (l''Explorateur affiche « Taille sur disque »).' }
+    else { $script:SpaceMsg.Text = 'La compression n''a pas pu se faire (disque non NTFS ou accès refusé).' }
+}
+
+$btnSpZip = New-SpaceButton 'Compresser le dossier sélectionné' 270 34 ($ry2 + 46)
+$btnSpCompact = New-SpaceButton 'Compactage Windows...' 230 314 ($ry2 + 46)
+$btnSpCompact.Add_Click({ Show-CompactDialog })
+$btnSpZip.Add_Click({ Invoke-CompressFolder })
+
+$script:SpaceList.Add_DoubleClick({
+    if ($script:SpaceList.SelectedItems.Count -eq 0) { return }
+    $p = [string]$script:SpaceList.SelectedItems[0].Tag
+    if (Test-Path -LiteralPath $p -PathType Container) { Load-SpaceFolder $p }
+})
+$script:SpaceList.Add_SelectedIndexChanged({
+    if ($script:SpaceBusy -or $script:SpaceList.SelectedItems.Count -eq 0) { return }
+    $tot = [double]0
+    foreach ($it in $script:SpaceList.SelectedItems) {
+        $ent = $script:SpaceEntries | Where-Object { $_.Path -eq [string]$it.Tag } | Select-Object -First 1
+        if ($ent) { $tot += $ent.Size }
+    }
+    $script:SpaceMsg.Text = "$($script:SpaceList.SelectedItems.Count) sélectionné(s) : " + (Format-Size $tot) + ' à récupérer.'
+})
+$btnSpDel.Add_Click({
+    if ($script:SpaceBusy) { return }
+    if ($script:SpaceList.SelectedItems.Count -eq 0) { $script:SpaceMsg.Text = 'Sélectionne d''abord ce que tu veux supprimer.'; return }
+    $ok = @(); $skipped = 0; $tot = [double]0
+    foreach ($it in $script:SpaceList.SelectedItems) {
+        $p = [string]$it.Tag
+        if (Test-SpaceNoDelete $p) { $skipped++; continue }
+        $ent = $script:SpaceEntries | Where-Object { $_.Path -eq $p } | Select-Object -First 1
+        if ($ent) { $tot += $ent.Size }
+        $ok += $p
+    }
+    if ($ok.Count -eq 0) { $script:SpaceMsg.Text = 'Ces éléments sont protégés (système ou programmes), je n''y touche pas.'; return }
+    $q = "Mettre $($ok.Count) élément(s) à la Corbeille (" + (Format-Size $tot) + ') ?' + "`n`n" + (($ok | Select-Object -First 8 | ForEach-Object { '- ' + $_ }) -join "`n")
+    if ($ok.Count -gt 8) { $q += "`n- ... et " + ($ok.Count - 8) + ' autre(s)' }
+    $q += "`n`nTu pourras les récupérer dans la Corbeille. Si un élément est trop gros pour elle, Windows te demandera confirmation."
+    if ($skipped -gt 0) { $q += "`n`n($skipped élément(s) protégé(s) ignoré(s).)" }
+    if ([System.Windows.Forms.MessageBox]::Show($q, 'Libérer de l''espace', 'YesNo', 'Question') -ne 'Yes') { return }
+    try { Add-Type -AssemblyName Microsoft.VisualBasic } catch {}
+    $done = 0
+    $script:Form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
+    try {
+        foreach ($p in $ok) {
+            try {
+                if (Test-Path -LiteralPath $p -PathType Container) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p, 'AllDialogs', 'SendToRecycleBin') }
+                else { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, 'AllDialogs', 'SendToRecycleBin') }
+                if (-not (Test-Path -LiteralPath $p)) { $done++ }
+            } catch {}
+        }
+    } finally { $script:Form.Cursor = [System.Windows.Forms.Cursors]::Default }
+    $script:SpaceEntries = @($script:SpaceEntries | Where-Object { Test-Path -LiteralPath $_.Path })
+    Show-SpaceList
+    $script:SpaceDrives = @(Get-SpaceDrives)
+    $script:DrivePanel.Invalidate()
+    $script:SpaceMsg.Text = "$done élément(s) mis à la Corbeille. Vide la Corbeille pour récupérer vraiment la place."
+})
+
 # ============================================================
 #  MENU : boutons de navigation
 # ============================================================
@@ -2850,7 +3330,8 @@ New-NavButton 'Logiciels' 'soft' 160
 New-NavButton 'Pilotes' 'drivers' 210
 New-NavButton 'Matériel' 'hardware' 260
 New-NavButton 'Nettoyage' 'clean' 310
-New-NavButton 'Paramètres' 'settings' 360
+New-NavButton 'Espace disque' 'space' 360
+New-NavButton 'Paramètres' 'settings' 410
 
 
 
@@ -2878,7 +3359,7 @@ function Set-DarkChrome {
         [void][Win32.Dwm]::DwmSetWindowAttribute($h, 36, [ref]$txt, 4)
     } catch {}
     try {
-        $targets = @($script:ListView, $script:CleanList, $script:AppList, $script:BrowseList, $script:HomeList, $script:LogBox, $script:HwBox, $script:Content)
+        $targets = @($script:ListView, $script:SpaceList, $script:CleanList, $script:AppList, $script:BrowseList, $script:HomeList, $script:LogBox, $script:HwBox, $script:Content)
         foreach ($k in $script:Pages.Keys) { $targets += $script:Pages[$k] }
         foreach ($c in $targets) {
             if ($c) { [void][Win32.Dwm]::SetWindowTheme($c.Handle, 'DarkMode_Explorer', $null) }
@@ -2908,6 +3389,11 @@ function Update-Layout {
     $script:BrowseList.Width = $w
     $script:BrowseMsg.Width = $w
     $script:BrowsePathLbl.Width = $w
+    $script:SpaceList.Width = $w
+    $script:SpaceMsg.Width = $w
+    $script:SpacePathLbl.Width = $w
+    $script:DrivePanel.Width = $w
+    Fit-LastColumn $script:SpaceList
     $script:AppMsg.Width = $w
     $script:CleanMsg.Width = $w
     $script:DriverMsg.Width = $w

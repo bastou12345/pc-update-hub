@@ -1,1 +1,1 @@
-{"version": "2.10.0", "file": "PCUpdateHub.ps1", "sha256": "0FDC7006465C90F70148B48FEA59C197AEB6153928A6FE332D2EACF3353C1A7A", "notes": "Nouvelle carte Pilotes : casque Arctis Nova 5 (SteelSeries GG)."}
+{"version": "2.11.0", "file": "PCUpdateHub.ps1", "sha256": "91634EA82FBC3419277712724161A8C887A5713DCACB7DADD756177E5D1CCED6", "notes": "Nouvel onglet Espace disque : analyse des gros dossiers et fichiers, corbeille/temporaires, compactage Windows (avec confirmation)."}
