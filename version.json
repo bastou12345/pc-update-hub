@@ -1,1 +1,1 @@
-{"version": "2.15.6", "file": "PCUpdateHub.ps1", "sha256": "38158A5A4B07B2954469F0DFAEB8ECC8FB0E9E895BB7DDB5C1F6CE6359976981", "notes": "Tri de Claude : recherche par mots-cles des essais d'exercices dans les rendus (prudence, confirmation)."}
+{"version": "2.16.0", "file": "PCUpdateHub.ps1", "sha256": "B6455CA97F527A67DEAC481B80B53DD625117950601D490E616A3DB73E0CD3BC", "notes": "Tri de Claude : la liste se met a jour seule via tri.json, sans nouvelle version du logiciel. Recherche par mots-cles des essais d'exercices."}

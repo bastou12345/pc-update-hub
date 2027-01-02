@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.15.6'
+$script:AppVersion = '2.16.0'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -3424,6 +3424,118 @@ function Get-ClaudeCatalog([bool]$bikesDone) {
     return @($c.ToArray())
 }
 
+# ---------- Règles du Tri de Claude mises à jour à distance (fichier tri.json), sans mise à jour du logiciel ----------
+$script:ClaudeNeverExtra = ''
+$script:ClaudeRulesInfo = ''
+$script:ClaudeDeny = '\\(Documents|Desktop|Bureau|Downloads|Téléchargements|Pictures|Images|Videos|Vidéos|Music|Musique|OneDrive[^\\]*|\.ssh|\.claude|\.codex|\.gnupg|Microsoft|Packages|Programs)(\\|$)|\.gitconfig'
+
+function Test-ClaudeNever([string]$p) {
+    if ($p -match $script:ClaudeNever) { return $true }
+    if ($script:ClaudeNeverExtra -and ($p -match $script:ClaudeNeverExtra)) { return $true }
+    return $false
+}
+
+function Expand-ClaudePath([string]$p) {
+    if (-not $p) { return $null }
+    $x = $p.Replace('%USERPROFILE%', [string]$env:USERPROFILE).Replace('%LOCALAPPDATA%', [string]$env:LOCALAPPDATA).Replace('%SYSTEMDRIVE%', [string]$env:SystemDrive)
+    $x = $x.Replace('/', '\').TrimEnd('\')
+    if ($x -match '%|\.\.|["*?<>|]') { return $null }
+    return $x
+}
+
+# une règle distante ne peut viser que ton profil, AppData\Local ou le disque système, jamais tes dossiers personnels ni Windows
+function Test-ClaudeRemotePath([string]$x) {
+    if (-not $x) { return $false }
+    $low = $x.ToLower()
+    $roots = @([string]$env:USERPROFILE, [string]$env:LOCALAPPDATA, ([string]$env:SystemDrive + '\'))
+    $ok = $false
+    foreach ($r in $roots) { if ($r -and $low.StartsWith($r.ToLower().TrimEnd('\') + '\')) { $ok = $true } }
+    if (-not $ok) { return $false }
+    if ($x.Split('\').Count -lt 3) { return $false }
+    if (Test-ClaudeNever $x) { return $false }
+    if ($x -match $script:ClaudeDeny) { return $false }
+    $lad = ([string]$env:LOCALAPPDATA).ToLower().TrimEnd('\') + '\'
+    $inLocal = ($env:LOCALAPPDATA -and $low.StartsWith($lad))
+    if (-not $inLocal -and (Test-BrowseProtected $x)) { return $false }
+    $usersRoot = ([string]$env:SystemDrive + '\users\').ToLower()
+    $upl = ([string]$env:USERPROFILE).ToLower().TrimEnd('\') + '\'
+    if ($low.StartsWith($usersRoot) -and -not $low.StartsWith($upl)) { return $false }
+    return $true
+}
+
+function Get-ClaudeRemoteRules {
+    try {
+        $url = $script:RepoRawUrl + '/tri.json?t=' + [DateTime]::UtcNow.Ticks
+        $resp = Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec 8
+        return ($resp.Content | ConvertFrom-Json)
+    } catch { return $null }
+}
+
+function Apply-ClaudeRemoteRules($cat, $rules) {
+    $list = New-Object System.Collections.ArrayList
+    foreach ($e in $cat) { [void]$list.Add($e) }
+    $script:ClaudeNeverExtra = ''
+    $script:ClaudeRulesInfo = 'liste intégrée à l''appli (hors ligne)'
+    if (-not $rules) { return @($list.ToArray()) }
+    $script:ClaudeRulesInfo = 'liste de Claude à jour (v' + [string]$rules.version + ', ' + [string]$rules.updated + ')'
+    $nv = @()
+    foreach ($rx in @($rules.never)) { try { if ($rx) { [void][regex]::new([string]$rx); $nv += [string]$rx } } catch {} }
+    if ($nv.Count -gt 0) { $script:ClaudeNeverExtra = ($nv -join '|') }
+    $out = New-Object System.Collections.ArrayList
+    foreach ($e in $list) {
+        $drop = $false
+        foreach ($rx in @($rules.hide)) { try { if ($rx -and ($e.Path -match [string]$rx)) { $drop = $true } } catch {} }
+        if ($script:ClaudeNeverExtra -and ($e.Path -match $script:ClaudeNeverExtra)) { $drop = $true }
+        if ($drop) { continue }
+        foreach ($rc in @($rules.recat)) {
+            try {
+                if ($rc.match -and ($e.Path -match [string]$rc.match)) {
+                    if ([string]$rc.cat -in @('del', 'care')) { $e.Cat = [string]$rc.cat }
+                    if ($rc.advice) { $e.Advice = ([string]$rc.advice).Substring(0, [Math]::Min(300, ([string]$rc.advice).Length)) }
+                    if ($null -ne $rc.idle) { $e.Idle = [bool]$rc.idle }
+                }
+            } catch {}
+        }
+        [void]$out.Add($e)
+    }
+    $seen = @{}
+    foreach ($e in $out) { $seen[([string]$e.Path).ToLower()] = $true }
+    $addOne = {
+        param($path, $r)
+        $cat = [string]$r.cat
+        if ($cat -notin @('del', 'care')) { return }
+        if (-not (Test-ClaudeRemotePath $path)) { return }
+        if ($seen.ContainsKey($path.ToLower())) { return }
+        if (-not (Test-Path -LiteralPath $path)) { return }
+        $adv = [string]$r.advice; if ($adv.Length -gt 300) { $adv = $adv.Substring(0, 300) }
+        $seen[$path.ToLower()] = $true
+        [void]$out.Add([pscustomobject]@{ Path = $path; Cat = $cat; Advice = $adv; Idle = [bool]$r.idle; Kind = 'trash' })
+    }
+    foreach ($r in @($rules.add)) {
+        try { $px = Expand-ClaudePath ([string]$r.path); & $addOne $px $r } catch {}
+    }
+    foreach ($r in @($rules.children)) {
+        try {
+            $dx = Expand-ClaudePath ([string]$r.dir)
+            if (-not $dx -or -not (Test-Path -LiteralPath $dx -PathType Container)) { continue }
+            if (-not (Test-ClaudeRemotePath $dx)) { continue }
+            $depth = [Math]::Min(3, [Math]::Max(1, [int]$r.depth))
+            $q = New-Object System.Collections.Generic.Queue[object]
+            $q.Enqueue(@($dx, 1)); $cnt = 0
+            while ($q.Count -gt 0 -and $cnt -lt 800) {
+                $it = $q.Dequeue(); $cnt++
+                foreach ($sd in (New-Object System.IO.DirectoryInfo ([string]$it[0])).GetDirectories()) {
+                    if ($sd.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }
+                    if (Test-ClaudeNever $sd.FullName) { continue }
+                    if ($r.match -and ($sd.Name -match [string]$r.match)) { & $addOne $sd.FullName $r; continue }
+                    if ([int]$it[1] -lt $depth) { $q.Enqueue(@($sd.FullName, ([int]$it[1] + 1))) }
+                }
+            }
+        } catch {}
+    }
+    return @($out.ToArray())
+}
+
 function Find-ClaudeSort {
     if ($script:SpaceBusy) { return }
     $script:SpaceCancel = $false
@@ -3439,6 +3551,9 @@ function Find-ClaudeSort {
         $script:SpaceMsg.Text = 'Je cherche les éléments de la liste sur ton PC...'
         [System.Windows.Forms.Application]::DoEvents()
         $cat = @(Get-ClaudeCatalog ([bool]$script:ClaudeBikeChk.Checked))
+        $script:SpaceMsg.Text = 'Je récupère la liste à jour de Claude...'
+        [System.Windows.Forms.Application]::DoEvents()
+        $cat = @(Apply-ClaudeRemoteRules $cat (Get-ClaudeRemoteRules))
         $i = 0
         foreach ($e in $cat) {
             if ($script:SpaceCancel) { break }
@@ -3473,7 +3588,7 @@ function Find-ClaudeSort {
             if ($inf -and $inf.Cat -eq 'ok') { $li.Selected = $true }
         }
         if ($res.Count -eq 0) { $script:SpaceMsg.Text = 'Je n''ai rien trouvé de ma liste sur ce PC : tout est déjà propre.' }
-        else { $script:SpaceMsg.Text = 'SÛR (coché) : ' + (Format-Size $okSz) + '. SUPPRIMABLE (à cocher toi-même) : ' + (Format-Size $delSz) + '. PRUDENCE : ' + (Format-Size $careSz) + '. Vérifie, puis « Mettre à la Corbeille ». Aucun original n''est proposé.' }
+        else { $script:SpaceMsg.Text = 'SÛR (coché) : ' + (Format-Size $okSz) + '. SUPPRIMABLE (à cocher toi-même) : ' + (Format-Size $delSz) + '. PRUDENCE : ' + (Format-Size $careSz) + '. Vérifie, puis « Mettre à la Corbeille ». Aucun original n''est proposé. Source : ' + $script:ClaudeRulesInfo + '.' }
     } catch {
         $script:SpaceMsg.Text = 'Le tri a rencontré un problème : ' + $_.Exception.Message
     } finally { Set-SpaceBusy $false }
@@ -3486,7 +3601,7 @@ function Invoke-ClaudeDelete {
         $p = [string]$it.Tag
         $inf = $script:ClaudeInfo[$p.ToLower()]
         if (-not $inf) { continue }
-        if ($p -match $script:ClaudeNever) { continue }
+        if (Test-ClaudeNever $p) { continue }
         [void]$sel.Add([pscustomobject]@{ Path = $p; Cat = $inf.Cat; Idle = [bool]$inf.Idle; Kind = $inf.Kind; Size = [double]$inf.Size })
     }
     if ($sel.Count -eq 0) { $script:SpaceMsg.Text = 'Rien de sélectionné dans la liste de Claude.'; return }
