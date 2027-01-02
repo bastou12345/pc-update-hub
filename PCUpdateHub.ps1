@@ -5,7 +5,7 @@
 #  Lancer avec "Lancer PC Update Hub.bat" (double-clic).
 # ============================================================
 param([switch]$Background, [switch]$Relaunch)
-$script:AppVersion = '2.15.5'
+$script:AppVersion = '2.15.6'
 $script:Bg = [bool]$Background
 $script:RepoRawUrl = 'https://raw.githubusercontent.com/bastou12345/pc-update-hub/main'
 $script:ScriptPath = $PSCommandPath
@@ -3367,6 +3367,24 @@ function Get-ClaudeCatalog([bool]$bikesDone) {
                 }
             }
         } catch {}
+    }
+    # essais d'exercices retrouvés par mots-clés (squat, pompes, pigeon, fessiers, mollets) dans les rendus
+    if (Test-Path -LiteralPath $rd) {
+        $kwRx = 'squat|pompe|push.?up|pigeon|fessier|glute|mollet|calf'
+        $qd = New-Object System.Collections.Generic.Queue[object]
+        $qd.Enqueue(@($rd, 0))
+        $cnt = 0
+        while ($qd.Count -gt 0 -and $cnt -lt 800) {
+            $it = $qd.Dequeue(); $cnt++
+            try {
+                foreach ($sd in (New-Object System.IO.DirectoryInfo ([string]$it[0])).GetDirectories()) {
+                    if ($sd.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }
+                    if ($sd.Name -ieq 'final' -or $sd.FullName -match $script:ClaudeNever) { continue }
+                    if ($sd.Name -match $kwRx) { & $add $sd.FullName 'care' 'Essai d''exercice trouvé par mot-clé : à supprimer seulement si la vidéo finale de cet exercice est en ligne. Unreal doit être fermé.' $true 'trash'; continue }
+                    if ([int]$it[1] -lt 2) { $qd.Enqueue(@($sd.FullName, ([int]$it[1] + 1))) }
+                }
+            } catch {}
+        }
     }
     $userRoots = @($up, [Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('MyDocuments'), $sd) | Where-Object { $_ -and ($_ -notmatch 'OneDrive') }
     foreach ($cw in @(Find-NamedDir 'mtb-carto-work' $userRoots)) {

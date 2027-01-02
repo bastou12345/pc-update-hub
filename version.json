@@ -1,1 +1,1 @@
-{"version": "2.15.5", "file": "PCUpdateHub.ps1", "sha256": "18834FE973D0D81AAE5B7977A91FB6F2851F7E55F98351011F208E8501BFD2B3", "notes": "Tri de Claude : seul Unreal bloque la suppression des rendus; les essais bike se suppriment sans attendre."}
+{"version": "2.15.6", "file": "PCUpdateHub.ps1", "sha256": "38158A5A4B07B2954469F0DFAEB8ECC8FB0E9E895BB7DDB5C1F6CE6359976981", "notes": "Tri de Claude : recherche par mots-cles des essais d'exercices dans les rendus (prudence, confirmation)."}
